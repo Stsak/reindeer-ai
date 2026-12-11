@@ -1,0 +1,10 @@
+{
+  "new_file": ["classification", "extraction"],
+  "new_documents": ["classification", "extraction"],
+  "analyst_correct_fields": ["extraction"],
+  "route:customer_chase": ["chase_drafting"],
+  "route:human_review": ["review_summary"],
+  "timer_fired:reminder": ["chase_drafting"],
+  "timer_fired:sla_expired": ["review_summary"],
+  "analyst_request_docs": ["chase_drafting"]
+}

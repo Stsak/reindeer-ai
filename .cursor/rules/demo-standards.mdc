@@ -1,0 +1,11 @@
+---
+description: Demo build standards - only requested artifacts, tight code, working functionality, no verbosity
+alwaysApply: true
+---
+
+# Demo Standards
+
+- Only create files the user explicitly asked for. No unrequested artifacts, scaffolding, examples, or docs.
+- Keep code tight and concise. This is a demo, not production.
+- Working functionality is the primary acceptance criterion. Verify it runs before calling it done.
+- Nothing verbose: no filler comments, no boilerplate, no extra documentation beyond what was asked.
