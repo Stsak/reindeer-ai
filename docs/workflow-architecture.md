@@ -1,6 +1,6 @@
 # Workflow & Architecture — Loan Intake Agent (First Pass)
 
-> Draft for review. Fake data only. The agent is not built yet; this describes the design.
+> Fake data only. Describes the design as implemented in this repo (`app/`, `ui/`, `skills/`).
 
 ## 1. Scope and assumptions
 
@@ -65,12 +65,12 @@ stateDiagram-v2
 
 | Stage | What happens | Who does it | Output |
 |---|---|---|---|
-| **Trigger** | A new email in the intake mailbox or a portal upload creates or updates a loan file. Attachments are matched to an existing file by application ID or sender, or a new file is opened. | Deterministic (ingest service) | `loan_file_id`, `run_id`, raw documents |
+| **Trigger** | A portal upload or preset package creates or updates a loan file (demo ingest; no email mailbox). Attachments attach to an existing application ID when selected, or open a new file. | Deterministic (ingest in the harness) | `loan_file_id`, `run_id`, raw documents |
 | **Classification** | Each document is labeled (tax return, bank statement, ID, etc.) with a confidence score. Duplicates and irrelevant attachments are flagged. | LLM via `classify_document` | Document type + confidence for each document |
 | **Extraction** | Fields are extracted into a fixed schema. Each field gets a value, a confidence score, and a source reference (document, page, snippet). Values that appear in several documents are cross-checked. | LLM via `extract_fields`, plus deterministic cross-checks | `ExtractedApplication` with a confidence for each field |
-| **Policy checks** | The rules above run on the extracted values. Derived values such as DSCR are computed in code, never by the LLM. | Deterministic via `check_policy` | Pass/fail/conflict for each rule, with the inputs used |
-| **Routing** | The orchestrator proposes a state change. A deterministic routing guard confirms it is allowed. | LLM proposes, code decides | New file state + cited reason |
-| **Actions** | Update the loan origination system (LOS), send a chase message, or open a review task. | Tools: `update_los`, `request_missing_docs`, `escalate_to_human` | System updates + audit entries |
+| **Policy checks** | The rules above run on the extracted values. Derived values such as DSCR are computed in code, never by the LLM. | Deterministic harness step (`policy.check` span calling `policy.check_policy`) — not a model tool | Pass/fail/conflict for each rule, with the inputs used |
+| **Routing** | The model proposes a state change. A deterministic routing guard confirms the required state and overrides the proposal when they disagree. | LLM proposes, code decides | New file state + cited reason |
+| **Actions** | Send a chase message or open a review task via tools; write the mock LOS record and audit entry when the harness commits state. | Tools: `request_missing_docs`, `escalate_to_human`. LOS write is inline on `state.commit` (not a tool). | System updates + audit entries |
 
 ## 3. Routing as revisitable state
 
@@ -124,27 +124,26 @@ sequenceDiagram
 ```mermaid
 flowchart LR
     subgraph Ingest
-        E[Email intake] --> I[Ingest service]
-        P[Portal upload] --> I
+        P[Portal upload / presets] --> I[Ingest]
     end
     I --> QU[(Work queue)]
-    QU --> O[LLM orchestrator]
-    O -->|tool calls| G{Tool gateway:<br/>allowlist + schema validation}
+    QU --> O[Harness orchestrator]
+    O -->|skill tool calls| G{Allowlist + schema validation}
     G --> T1[classify_document]
     G --> T2[extract_fields]
-    G --> T3[check_policy]
     G --> T4[request_missing_docs]
-    G --> T5[update_los]
     G --> T6[escalate_to_human]
-    T3 --> R[(Policy rules)]
-    T4 --> M[Messaging service]
-    T5 --> L[(Mock LOS)]
+    O -->|deterministic| PC[policy.check_policy]
+    PC --> R[(Policy rules)]
+    O -->|on state.commit| L[(Mock LOS)]
+    T4 --> M[Messages table]
     T6 --> HQ[(Review queue)]
-    G --> OB[(Trace + audit log)]
-    S[Scheduler] -->|chase timers| QU
+    G --> OB[(SQLite spans + audit log)]
+    O --> OB
+    S[Simulated clock] -->|chase timers| QU
 ```
 
-**How it runs:** one orchestrator run handles one loan file event (new file, new documents, timer fired, or analyst action). The orchestrator is an LLM with a system prompt that describes the goal, the boundaries, and the tools. It can only act by calling tools. Every call goes through a **tool gateway** that checks the tool is on the allowlist, validates the arguments against a schema, applies guardrails, and logs the call.
+**How it runs:** one orchestrator run handles one loan file event (new file, new documents, timer fired, or analyst action). The **harness** picks the skill from config and drives the loop. Where a skill uses the model, the model may only call that skill's allowed tool. Every tool call goes through an **allowlist + schema check**, guardrails, and span logging. Policy evaluation and LOS writes are harness-owned, not tool calls.
 
 ### Model, skills, and observability (decided)
 
@@ -159,8 +158,8 @@ flowchart LR
 
   - **Policy checks and routing are not skills.** They stay as deterministic code.
   - **The harness picks the skill, not the model.** The harness loads the matching skill from plain config, keyed by event type. For example, a `new_documents` event loads classification and then extraction, and an escalation loads review summary. The model never chooses which skill runs.
-- **Model:** Claude 5.5 is the orchestrator LLM. The exact variant is still to be chosen. The API key is a **placeholder**: it will be supplied later through an environment variable (for example, `ANTHROPIC_API_KEY`) and is never committed to the repo.
-- **Observability stack:** OpenTelemetry. Spans go out through an OTLP exporter, either to the console or to a local collector by default. No vendor backend is required.
+- **Model:** Claude Sonnet 5.5 (`ANTHROPIC_MODEL`, default `claude-sonnet-5-5`) when `ANTHROPIC_API_KEY` is set in `.env`. Without a key (or on API failure), the harness falls back to the deterministic mock model. The key is never committed to the repo.
+- **Observability stack:** OpenTelemetry SDK with a custom **SQLite span exporter**. Spans are persisted in the `spans` table and shown in the demo UI. There is no OTLP exporter in this demo.
 - **Turn-by-turn reasoning trace:** each model step returns a structured object, not free-form prose:
   - `observation`: what the model saw in the event context, file state, and latest tool result
   - `conclusion`: what it decided, citing fields and rule IDs
@@ -169,11 +168,12 @@ flowchart LR
 
   ```text
   orchestrator.run        (loan_file_id, run_id, event_type, final_state, outcome)
-  ├── model.step[1]       (observation, conclusion, next_tool_call, model, tokens, latency)
-  │   └── tool.call       (tool_name, args hash, guardrail_result, outcome)
-  ├── model.step[2]
-  │   └── tool.call
-  └── state.commit        (proposed_state, routing_guard_result)
+  ├── skill.load          (skill, tool, config_key)
+  ├── model.step[n]       (observation, conclusion, next_tool_call, model, source, tokens, latency)
+  │   └── tool.call       (tool_name, args, guardrail_result, outcome)
+  ├── policy.check        (results, flags, missing)     # harness, not a tool
+  ├── routing.guard       (proposed_state, required_state, verdict, reasons)
+  └── state.commit        (from_state, to_state, reason, los_version)
   ```
 
   Each model step is its own span. The tool result that follows is a child span, so every loan-file event produces one auditable chain from observation to decision to action.
@@ -181,14 +181,21 @@ flowchart LR
 
 ### Tool allowlist
 
+Model-callable tools (skill allowlist). Policy and LOS are **not** on this list.
+
 | Tool | Type | Input (sketch) | Output (sketch) | Side effects |
 |---|---|---|---|---|
-| `classify_document` | LLM | `document_id` | `doc_type`, `confidence`, `notes` | None |
-| `extract_fields` | LLM + code cross-check | `document_id`, `doc_type` | Fields with `value`, `confidence`, `source` | None |
-| `check_policy` | Deterministic code | `loan_file_id` | Results for each rule: `pass` / `fail` / `conflict`, inputs used | None |
-| `request_missing_docs` | Template + LLM fill | `loan_file_id`, `missing_items[]` | `message_id`, `scheduled_reminders` | Sends message to the customer |
-| `update_los` | Deterministic | `loan_file_id`, `field_updates`, `state` | `los_record_version` | Writes to the mock LOS |
-| `escalate_to_human` | Deterministic | `loan_file_id`, `reason_code`, `summary`, `citations[]` | `review_task_id` | Creates a review task |
+| `classify_document` | LLM-backed tool | `document_id` | `doc_type`, `confidence`, `notes` | Updates document row |
+| `extract_fields` | LLM-backed tool + schema check | `document_id`, `doc_type` | Fields with `value`, `confidence`, `source` | Updates document + fields |
+| `request_missing_docs` | Template + LLM fill | `missing_items[]`, `explanation` | `message_id`, compliance, sent flag | Inserts chase message (idempotent) |
+| `escalate_to_human` | Deterministic | `reason_codes[]`, `summary`, `citations[]` | `review_task_id` | Creates a review task |
+
+**Harness-owned (not tools):**
+
+| Step | Where | What it does |
+|---|---|---|
+| `policy.check_policy` | `app/policy.py`, invoked from harness `evaluate` / `policy.check` span | Pass/fail/conflict for P-01–P-07 with inputs used |
+| Mock LOS write | Inline on harness `state.commit` | Inserts a versioned `los_records` row for the new state and field snapshot |
 
 There is deliberately **no approve, decline, or price tool**. The agent cannot make a credit decision because the capability doesn't exist.
 
@@ -226,7 +233,7 @@ The demo uses **SQLite plus a local folder**. The point of the demo is the agent
 | Raw documents | Local folder, one subfolder per application ID | SQLite stores metadata only: path, type, hash, received time |
 | Work queue | SQLite table | Events (`new_file`, `new_documents`, `timer_fired`, `analyst_action`) with status `queued` / `running` / `done` |
 | Review queue | SQLite table | Escalated files with reason code, summary, citations, and analyst action |
-| Trace and audit log | SQLite, append-only tables | Audit entries are never updated or deleted. OpenTelemetry spans are also exported over OTLP. |
+| Trace and audit log | SQLite, append-only tables | Audit entries and OpenTelemetry spans are never updated or deleted. Spans are written by the SQLite span exporter (no OTLP in this demo). |
 
 **Path to production:** SQLite maps one-to-one to Postgres or Cloud SQL. The same tables move over unchanged, and the local folder becomes object storage.
 
@@ -234,30 +241,23 @@ The demo uses **SQLite plus a local folder**. The point of the demo is the agent
 
 | Guardrail | Where it runs | What it prevents |
 |---|---|---|
-| **Tool allowlist** | Tool gateway | The orchestrator calling anything outside the six tools |
-| **Schema validation** | Tool gateway, on every input and output | Malformed arguments or extractions. Invalid output is retried once with the error, then escalated. |
-| **Confidence thresholds** | Before `check_policy` and any side-effect tool | Acting on uncertain data. Placeholder thresholds: critical fields (amount, revenue, debt, ownership, tax ID) ≥ 0.95; other fields ≥ 0.85. Anything below goes to human review. |
+| **Tool allowlist** | Skill runner | The model calling anything outside the skill's single allowed tool |
+| **Schema validation** | Skill runner, on model step and tool args | Malformed steps or wrong tool/args. Failure raises a harness guardrail (no retry-once); the run can escalate to human review. |
+| **Confidence thresholds** | Deterministic `policy.flags` before routing | Acting on uncertain data. Thresholds: critical fields (amount, revenue, debt, ownership, tax ID) ≥ 0.95; other fields ≥ 0.85. Anything below drives human review. |
 | **Cross-document consistency** | After extraction | Accepting a value when two documents disagree by more than a tolerance (for example, revenue off by more than 2%) |
-| **Deterministic math** | `check_policy` | The LLM computing DSCR or other ratios |
-| **Routing guard** | Before any state change | Transitions not allowed by the state table, and underwriting-ready with any open exception |
-| **Chase message checks** | `request_missing_docs` | Off-template wording, promises about approval, requests for unnecessary personal information. Messages that fail are held for review. |
-| **Idempotency keys** | Side-effect tools | Duplicate messages or duplicate LOS writes on retry |
+| **Deterministic math** | `policy.check_policy` | The LLM computing DSCR or other ratios |
+| **Routing guard** | Before commit | Required state from policy/flags wins over the model's proposal; illegal transitions are rejected |
+| **Chase message checks** | `request_missing_docs` | Off-template wording, promises about approval, requests for unnecessary personal information. Messages that fail are held (not sent). |
+| **Idempotency keys** | Chase messages | Duplicate messages on retry (`app_id` + missing items + attempt) |
 | **No credit-decision tool** | Design | Approve or decline by the agent |
 | **Prompt-injection handling** | Classification and extraction | Instructions hidden in uploaded documents. Document text is treated as data, never as instructions. |
 
 ## 7. Observability
 
-- **Per-run trace (keyed by `run_id`, grouped by `loan_file_id`):** every LLM call (prompt version, model, tokens, latency, cost), every tool call (arguments, result, guardrail outcome), and every state transition.
-- **Audit log (for compliance):** one plain-language entry for each decision. It records what changed, why, which rule or field drove it, and the source document and page. Entries are append-only and readable without engineering help.
-- **Metrics:**
-  - Straight-through rate (files that reach underwriting-ready with no human touch)
-  - Escalation rate by reason code
-  - Chase response time and SLA breach rate
-  - Intake cycle time (received to underwriting-ready)
-  - Extraction accuracy against a labeled set of fake files
-  - Cost per file (tokens + compute)
-- **Alerts (placeholder):** escalation rate spikes, schema-failure rate above threshold, chase SLA breaches.
-- **Demo implementation:** OpenTelemetry spans (see "Model, skills, and observability" in section 5), exported over OTLP to the console or a local collector, plus a summary table. A hosted backend is optional.
+- **Per-run trace (keyed by `run_id`, grouped by `loan_file_id`):** every model step (model, source live/mock, estimated tokens, latency), every tool call (arguments, result, guardrail outcome), policy/routing spans, and every state transition.
+- **Audit log (for compliance):** one plain-language entry for each decision. It records what changed, why, which rule or field drove it. Entries are append-only.
+- **Dashboard metrics (demo UI):** runs completed, avg tool calls and model steps per run, model latency, skills used, state/scenario/outcome distributions, primary model, estimated token totals, and estimated cost per run/step (from span `tokens` at a blended Sonnet rate).
+- **Demo implementation:** OpenTelemetry spans written to SQLite (see section 5) and rendered in the Observability tab waterfall and the Dashboard tab. No OTLP exporter and no hosted backend in this demo.
 
 ## 8. Where rules, the LLM, and people each sit
 
@@ -269,51 +269,56 @@ The demo uses **SQLite plus a local folder**. The point of the demo is the agent
 | Customer messages | Templates + checks | Fills in specifics | Reviews held messages |
 | Credit decision | | | ✓ (outside agent scope) |
 
-## 9. Demo UI (planned, not built)
+## 9. Demo UI (built)
 
-> Spec only. No UI code exists yet. A single page with five panels, fed by one mocked run per loan-file event.
+> Implemented as `ui/index.html`, served by `python3 -m app.server`. Three tabs — **Work queue**, **Observability**, and **Dashboard** — with color-coded collapsible sections and a legend. Fed by the live harness over HTTP (`/api/*`).
 
-**Mocked model calls.** Every skill returns a realistic, schema-valid structured output from a fixture: observation, conclusion, next tool call, and the tool's result. The full flow can be demoed without the Claude API key. Swapping in the real Claude 5.5 call should not change anything the UI shows. Policy checks and routing run as the real deterministic code, even in the demo.
+**Model calls.** With no API key, every skill returns a realistic, schema-valid structured output from the mock model: observation, conclusion, next tool call, and the tool's result. With `ANTHROPIC_API_KEY` set, Claude Sonnet 5.5 is used; on failure the mock path is used. Policy checks and routing always run as the real deterministic code.
 
 ### 9.1 Document drop zone (ingest trigger)
 
 - Drag and drop or pick a **PDF or JPEG**. Multiple files are allowed.
 - On drop, the ingest step assigns an **application ID** (for example, `LF-2026-00417`), or attaches the files to an existing ID if one is selected. It also assigns a `run_id`.
-- The file shows up in a **work queue** list with its event type (`new_file` or `new_documents`), timestamp, and status (`queued` → `running` → final state).
-- Preset buttons load fake packages that hit each path: a clean file, a missing pay stub or bank statement, a low-confidence or conflicting revenue figure, and a borderline DSCR (the P-03 vs P-07 conflict).
+- Loan files appear in the Work queue list with scenario and current state; queue events are processed synchronously by the harness (`queued` → `running` → `done`).
+- Preset buttons load fake packages that hit each path: clean, missing documents, low-confidence / conflicting revenue, borderline DSCR (P-03 vs P-07), and mixed missing-doc + policy failure.
 
 ### 9.2 Live orchestrator run
 
-A vertical timeline for the selected run that updates step by step:
+On the Observability tab, a vertical step list for the selected run:
 
 - **Skill loaded:** which skill file the harness picked and the config entry that selected it (for example, `new_documents → [classification, extraction]`).
-- **Tool call:** the single tool that skill exposes, with its arguments, result, and guardrail outcome (schema valid, confidence above threshold, and so on). Low-confidence fields are highlighted along with their source document and page.
-- **Policy checks:** a table of rule IDs **P-01 to P-07**, each showing pass, fail, or conflict and the input values used (for example, DSCR 1.18 from revenue and debt service).
+- **Tool call:** the single tool that skill exposes, with its arguments, result, and guardrail outcome. Low-confidence fields are highlighted on the Work tab with source document and page.
+- **Policy checks:** a table of rule IDs **P-01 to P-07**, each showing pass, fail, conflict, or n/a and the input values used (for example, DSCR from revenue and debt service).
 - **Routing decision:** the proposed state, the routing guard's verdict, the committed state (underwriting-ready, customer chase, or human review), and the cited reason.
 
 ### 9.3 Chase loop
 
 - A horizontal timeline with markers at **Day 0** (first request), **Day 3** (reminder 1), **Day 7** (final-notice reminder), and **Day 10** (escalate to human, SLA expired).
 - A simulated clock: "advance one day" and "jump to next marker" buttons, so the demo doesn't wait in real time.
-- A **"Customer sends documents"** button usable at any point. It accepts all or some of the missing items. It shows pending reminders being canceled, the file re-entering classification, and a partial response shrinking the missing-items list without restarting the clock.
+- **Customer sends** checkboxes for the remaining missing items. Partial responses shrink the missing-items list without restarting the chase clock; pending reminders are canceled and the file re-enters classification.
 - Shows the drafted chase message and its compliance check result.
 
-### 9.4 Human review queue
+### 9.4 Human review / analyst actions
 
-- A list of escalated files showing the **reason code** (low confidence, policy conflict, hard rule failure, SLA expired), time in queue, and application ID.
+- Escalated files show reason codes (low confidence, policy conflict, hard rule failure, SLA expired / missing docs) and application ID on the Work tab.
 - The detail view shows the review summary from the review-summary skill, with **citations** linking to the source document and page and to the rule IDs.
-- Analyst actions from the state table: correct fields (back to extraction), request documents (back to chase), clear the exception (underwriting-ready), or withdraw. Each action is a new event that appears in the work queue.
+- Analyst actions from the state table: confirm flagged fields (back through extraction/routing), request documents (back to chase), clear the exception (underwriting-ready), or withdraw. Each action is a new work-queue event.
 
 ### 9.5 OpenTelemetry trace panel
 
-- A waterfall view for each run, following the span structure in section 5: `orchestrator.run` → `model.step[n]` → `tool.call`, then `state.commit`.
-- Clicking a `model.step` span shows its structured reasoning: **observation, conclusion, next tool call**. Also shown: model name (mocked), tokens, latency, and the attributes `loan_file_id`, `run_id`, `event_type`, `tool_name`, and `outcome`.
-- Every run for one application ID is grouped, so the chase and re-entry history reads as one auditable chain.
-- In the demo, spans are created in the browser or a local process and shown in this panel. OTLP export to the console or a local collector is optional.
+- A waterfall view for each run, following the span structure in section 5: `orchestrator.run` → `skill.load` / `model.step[n]` → `tool.call`, plus `policy.check`, `routing.guard`, and `state.commit`.
+- Clicking a `model.step` span shows its structured reasoning: **observation, conclusion, next tool call**. Also shown: model name, source (live/mock), tokens, latency, and attributes such as `loan_file_id`, `run_id`, and `outcome`.
+- Runs for one application ID are selectable from a run dropdown, so chase and re-entry history reads as one auditable chain.
+- Spans come from the server-side OpenTelemetry pipeline into SQLite; the UI reads them via `/api/run`. There is no OTLP export in this demo.
+
+### 9.6 Dashboard
+
+- Aggregates runs, skills, latency, state/scenario/outcome distributions, primary model, span token totals, and estimated cost per run and per step.
+- Recent runs show model, source, tokens, and estimated cost.
 
 ## 10. Open questions for review
 
 - Are the confidence thresholds and chase timings reasonable, or should they be configurable per field and product?
 - Should analysts be able to edit the agent's chase message before it's sent, or only approve or reject it?
 - Should the orchestrator be an LLM at all, or a fixed state machine that uses the LLM only for classification, extraction, and drafting? (Simpler and more auditable, but a weaker tool-calling demo.)
-- Implementation stack is partly decided: Claude 5.5 as the model and OpenTelemetry for tracing. Still open: language and framework, the exact Claude 5.5 variant, and the API key (placeholder).
+- Stack in this demo: Python stdlib HTTP server + SQLite harness, Claude Sonnet 5.5 when keyed, OpenTelemetry spans to SQLite. Still open for a production path: hosting, Postgres/object storage, and whether to add OTLP export.

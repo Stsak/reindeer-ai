@@ -24,8 +24,8 @@ These evals are qualitative and judged. There's no single deterministic score fo
 
 ## Fixtures
 
-_TBD_
+Preset packages in `app/fixtures.py` / UI presets: `clean`, `missing_docs`, `low_confidence`, `dscr_conflict`, `mixed`.
 
 ## Results
 
-_TBD_
+_TBD_ (run against the live or mock harness and record outcomes here)
