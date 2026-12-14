@@ -1,10 +1,15 @@
 import base64
+import inspect
+import io
 import json
+import re
 import sys
+import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from app import db, fixtures, harness, mock_model, policy
+from app import db, fixtures, harness, mock_model, policy, tools as tool_mod
 
 conn = db.connect()
 UI = db.ROOT / "ui" / "index.html"
@@ -161,8 +166,39 @@ def dashboard(_):
     }
 
 
+def _doc_overrides(raw):
+    m = re.search(rb"^%REINDEER_FIELDS:(.+)$", raw[:4096], re.M)
+    if not m:
+        return {}
+    try:
+        v = json.loads(m.group(1))
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+
+
 def upload(b):
-    files = [(f["name"], base64.b64decode(f["data"]), {}) for f in b["files"]]
+    files = []
+    for f in b["files"]:
+        name, raw = f["name"], base64.b64decode(f["data"])
+        if name.lower().endswith(".zip"):
+            try:
+                zf = zipfile.ZipFile(io.BytesIO(raw))
+            except zipfile.BadZipFile:
+                raise ValueError(f"Invalid zip file: {name}")
+            with zf:
+                for info in zf.infolist():
+                    if info.is_dir() or info.filename.startswith("__MACOSX/"):
+                        continue
+                    base = Path(info.filename).name
+                    if base.startswith(".") or Path(base).suffix.lower() not in {".pdf", ".jpg", ".jpeg"}:
+                        continue
+                    data = zf.read(info)
+                    files.append((base, data, _doc_overrides(data)))
+        else:
+            files.append((name, raw, _doc_overrides(raw)))
+    if not files:
+        raise ValueError("No supported PDF or JPEG files found in upload")
     return {"app_id": harness.ingest(conn, files, b.get("app_id") or None)}
 
 
@@ -199,15 +235,20 @@ def settings(_):
          "desc": "Inline system prompt for post-policy state proposals in app/mock_model.py",
          "overridden": "prompts/routing_proposal" in ov, "content": ov.get("prompts/routing_proposal", rp_base), "base_content": rp_base},
     ])
-    tools = [{**t, "skills": [k for k, v in harness.SKILLS.items() if v["tool"] == t["name"]]}
+    tools = [{**t, "skills": [k for k, v in harness.SKILLS.items() if v["tool"] == t["name"]],
+              "source_path": "app/tools.py", "code": inspect.getsource(tool_mod.TOOLS[t["name"]]).rstrip()}
              for t in mock_model.TOOL_SCHEMAS.values()]
     return {
         "model": mock_model.MODEL, "force_mock": mock_model.FORCE_MOCK, "has_api_key": has_key,
         "override_count": len(ov) + int(mock_model.FORCE_MOCK),
         "files": files, "tools": tools,
         "harness_owned": [
-            {"name": "policy.check_policy", "desc": "Deterministic rules P-01 to P-07 & DSCR math (app/policy.py)"},
-            {"name": "state.commit (LOS write)", "desc": "Inline versioned mock LOS record write on state transition (app/harness.py)"},
+            {"name": "policy.check_policy", "source_path": "app/policy.py",
+             "desc": "Deterministic rules P-01 to P-07 & DSCR math (app/policy.py)",
+             "code": inspect.getsource(policy.check_policy).rstrip()},
+            {"name": "state.commit (LOS write)", "source_path": "app/harness.py",
+             "desc": "Inline versioned mock LOS record write on state transition (app/harness.py)",
+             "code": inspect.getsource(harness.commit).rstrip()},
         ],
     }
 

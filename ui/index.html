@@ -185,11 +185,17 @@
   code { font-family: var(--mono); font-size: 11.5px; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); color: #1e293b; }
   pre { white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; font: 11.5px/1.5 var(--mono); background: var(--surface-2); border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px; color: #1e293b; }
 
+  .wf-bar { display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
   .wf-list { display: flex; flex-direction: column; gap: 2px; }
-  .wf-row { display: grid; grid-template-columns: minmax(200px, 270px) 1fr 72px; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+  .wf-row { display: grid; grid-template-columns: minmax(220px, 290px) 1fr 72px; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
   .wf-row:hover { background: var(--hover); }
   .wf-row.sel { background: var(--accent-soft); }
-  .wf-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wf-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .wf-lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wf-tog { width: 16px; height: 16px; padding: 0; border: none; background: transparent; color: var(--muted); border-radius: 4px; justify-content: center; flex-shrink: 0; font-size: 10px; line-height: 1; }
+  .wf-tog:hover:not(:disabled) { background: var(--border); border: none; color: var(--text); }
+  .wf-pad { width: 16px; flex-shrink: 0; }
+  .wf-cnt { font: 500 10.5px/1 var(--mono); color: var(--muted); background: var(--hover); border: 1px solid var(--border); border-radius: 999px; padding: 1px 5px; flex-shrink: 0; }
   .wf-track { position: relative; height: 12px; background: var(--hover); border-radius: 999px; overflow: hidden; }
   .wf-track span { position: absolute; top: 2px; height: 8px; border-radius: 999px; background: linear-gradient(90deg, #6366f1, var(--accent)); min-width: 4px; }
   .wf-dur { text-align: right; color: var(--muted); font: 11px/1 var(--mono); white-space: nowrap; }
@@ -252,9 +258,9 @@
         <div class="sec-body">
           <div class="ingest-grid">
             <div class="drop" id="drop">
-              <span>Drop PDF or JPEG</span>
+              <span>Drop PDF, JPEG, or ZIP</span>
               <button type="button" onclick="$('pick').click()">Browse</button>
-              <input type="file" id="pick" multiple accept=".pdf,.jpg,.jpeg">
+              <input type="file" id="pick" multiple accept=".pdf,.jpg,.jpeg,.zip">
             </div>
             <label class="attach-wrap">Attach to <select id="target"></select></label>
           </div>
@@ -310,7 +316,7 @@
 </main>
 
 <script>
-const S = { app: null, run: null, st: null, file: null, dash: null, cfg: null, cfgSel: 'skills/classification.md', tab: 'work', filter: 'all', toggled: {}, busy: false };
+const S = { app: null, run: null, st: null, file: null, dash: null, cfg: null, cfgSel: 'skills/classification.md', tab: 'work', filter: 'all', toggled: {}, wfClosed: new Set(), wfSel: null, busy: false };
 const STATE_LABELS = {
   received: 'Received', classifying: 'Classifying', extracting: 'Extracting', policy_check: 'Policy Check',
   underwriting_ready: 'Underwriting Ready', customer_chase: 'Chasing Docs', human_review: 'Needs Review', withdrawn: 'Withdrawn',
@@ -344,7 +350,7 @@ function showTab(name) {
 function setBusy(on) {
   S.busy = on;
   document.body.classList.toggle('busy', on);
-  document.querySelectorAll('button:not(.tab):not(.pill-btn):not([data-disabled])').forEach(b => { b.disabled = on; });
+  document.querySelectorAll('button:not(.tab):not(.pill-btn):not(.wf-tog):not([data-disabled])').forEach(b => { b.disabled = on; });
 }
 
 function onSecToggle(el) {
@@ -578,6 +584,7 @@ function renderWork(d) {
 const fmtDur = ms => ms == null ? '—' : ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)} ms`;
 
 function renderObs(spans) {
+  S.wfClosed = new Set(); S.wfSel = null;
   $('steps-count').textContent = $('spans-count').textContent = spans.length;
   $('attrs').className = 'empty';
   $('attrs').textContent = 'Select a span to inspect';
@@ -617,19 +624,44 @@ function toolResult(a) {
 function renderTrace(spans) {
   if (!spans.length) { $('wf').innerHTML = '<div class="empty">—</div>'; return; }
   const t0 = Math.min(...spans.map(s => s.start_ns)), tot = Math.max(Math.max(...spans.map(s => s.end_ns)) - t0, 1);
-  const depth = {}; spans.forEach(s => depth[s.span_id] = s.parent_id in depth ? depth[s.parent_id] + 1 : 0);
+  const byId = Object.fromEntries(spans.map(s => [s.span_id, s])), depth = {}, desc = {};
+  spans.forEach(s => {
+    let d = 0;
+    for (let p = s.parent_id; p && byId[p]; p = byId[p].parent_id) { d++; desc[p] = (desc[p] || 0) + 1; }
+    depth[s.span_id] = d;
+  });
+  const isHidden = s => {
+    for (let p = s.parent_id; p && byId[p]; p = byId[p].parent_id) if (S.wfClosed.has(p)) return true;
+    return false;
+  };
   S.spans = spans; $('wf').className = '';
-  $('wf').innerHTML = '<div class="wf-list">' + spans.map((s, i) => {
+  const hasSkills = spans.some(s => s.name === 'skill.load' && desc[s.span_id]);
+  const bar = Object.keys(desc).length ? `<div class="wf-bar">${hasSkills ? '<button type="button" class="pill-btn" onclick="wfCollapseSkills()">Collapse skills</button>' : ''}<button type="button" class="pill-btn" onclick="wfExpandAll()">Expand all</button></div>` : '';
+  $('wf').innerHTML = bar + '<div class="wf-list">' + spans.map((s, i) => {
+    if (isHidden(s)) return '';
     const a = s.attrs, label = a.skill || a.tool_name || a.to_state || a.event_type || '';
-    return `<div class="wf-row" data-idx="${i}" onclick="showSpan(${i})">
-      <div class="wf-name" style="padding-left:${depth[s.span_id] * 14}px">${esc(s.name)} <span class="sub">${esc(label)}</span></div>
+    const cnt = desc[s.span_id] || 0, closed = S.wfClosed.has(s.span_id);
+    const tog = cnt ? `<button type="button" class="wf-tog" aria-expanded="${!closed}" onclick="event.stopPropagation();toggleSpan('${esc(s.span_id)}')">${closed ? '▸' : '▾'}</button>` : '<span class="wf-pad"></span>';
+    return `<div class="wf-row ${S.wfSel === i ? 'sel' : ''}" data-idx="${i}" onclick="showSpan(${i})">
+      <div class="wf-name" style="padding-left:${depth[s.span_id] * 14}px">${tog}<span class="wf-lbl">${esc(s.name)} <span class="sub">${esc(label)}</span></span>${closed && cnt ? `<span class="wf-cnt">${cnt}</span>` : ''}</div>
       <div class="wf-track"><span style="left:${(s.start_ns - t0) / tot * 100}%;width:${Math.max((s.end_ns - s.start_ns) / tot * 100, .8)}%"></span></div>
       <div class="wf-dur">${fmtDur((s.end_ns - s.start_ns) / 1e6)}</div></div>`;
   }).join('') + '</div>';
 }
 
+function toggleSpan(id) {
+  S.wfClosed.has(id) ? S.wfClosed.delete(id) : S.wfClosed.add(id);
+  renderTrace(S.spans);
+}
+function wfCollapseSkills() {
+  S.wfClosed = new Set((S.spans || []).filter(s => s.name === 'skill.load').map(s => s.span_id));
+  renderTrace(S.spans);
+}
+function wfExpandAll() { S.wfClosed = new Set(); renderTrace(S.spans); }
+
 function showSpan(i) {
   const s = S.spans[i];
+  S.wfSel = i;
   document.querySelectorAll('.wf-row').forEach(el => el.classList.toggle('sel', Number(el.dataset.idx) === i));
   $('attrs').className = '';
   $('attrs').textContent = `${s.name} (${((s.end_ns - s.start_ns) / 1e6).toFixed(2)} ms)\n` + JSON.stringify(s.attrs, null, 2);
@@ -702,14 +734,17 @@ function renderSettings() {
       ${cfg.force_mock ? '<span class="sub">Mock active</span>' : ''}
     </div>`;
 
+  const toolBlocks = t =>
+    `<details class="step-io" open><summary>Function · ${esc(t.source_path)}</summary><pre>${esc(t.code)}</pre></details>` +
+    `<details class="step-io" open><summary>Input schema</summary><pre>${esc(JSON.stringify(t.input_schema, null, 2))}</pre></details>`;
   let detail = '';
   if (S.cfgSel === '__tools__') {
     detail = `<div class="case-head"><div class="case-title-row"><h2 class="case-name">Tools</h2>${badge('live', `${cfg.tools.length} model tools`)}</div></div>` +
       cfg.tools.map(t => sec('tool-' + t.name, t.name,
-        `<div class="toolbar" style="margin-bottom:8px">${t.skills.map(s => badge('MISSING_DOCS', s)).join('')}<span class="sub">${esc(t.description)}</span></div>
-        <pre>${esc(JSON.stringify(t.input_schema, null, 2))}</pre>`)).join('') +
+        `<div class="toolbar" style="margin-bottom:8px">${t.skills.map(s => badge('MISSING_DOCS', s)).join('')}<span class="sub">${esc(t.description)}</span></div>` + toolBlocks(t))).join('') +
       sec('harness-owned', 'Harness-owned', cfg.harness_owned.map(h =>
-        `<div class="msg-card"><div class="mono" style="font-weight:600">${esc(h.name)}</div><div class="sub">${esc(h.desc)}</div></div>`).join(''), cfg.harness_owned.length);
+        `<div class="msg-card"><div class="mono" style="font-weight:600">${esc(h.name)}</div><div class="sub">${esc(h.desc)}</div>` +
+        `<details class="step-io"><summary>Function · ${esc(h.source_path)}</summary><pre>${esc(h.code)}</pre></details></div>`).join(''), cfg.harness_owned.length);
   } else {
     const item = cfg.files.find(f => f.id === S.cfgSel) || cfg.files[0];
     if (item.kind === 'skill') {
@@ -717,7 +752,7 @@ function renderSettings() {
       detail = `<div class="case-head"><div class="case-title-row"><h2 class="case-name mono">${esc(item.id)}</h2>${badge('extracted', item.tool)}${item.overridden ? badge('customer_chase', 'edited') : ''}</div>
         <div class="case-meta">${item.events.map(e => badge('MISSING_DOCS', e)).join('')}</div></div>` +
         sec('cfg-prompt', 'Prompt', editorBox(item)) +
-        (tool ? sec('cfg-tool', `Tool · ${tool.name}`, `<div class="sub" style="margin-bottom:6px">${esc(tool.description)}</div><pre>${esc(JSON.stringify(tool.input_schema, null, 2))}</pre>`) : '');
+        (tool ? sec('cfg-tool', `Tool · ${tool.name}`, `<div class="sub" style="margin-bottom:6px">${esc(tool.description)}</div>` + toolBlocks(tool)) : '');
     } else {
       detail = `<div class="case-head"><div class="case-title-row"><h2 class="case-name mono">${esc(item.id)}</h2>${badge('MISSING_DOCS', item.kind)}${item.overridden ? badge('customer_chase', 'edited') : ''}</div></div>` +
         sec('cfg-content', item.editable ? 'Prompt' : 'Config', item.editable ? editorBox(item) : `<pre>${esc(item.content)}</pre>`);

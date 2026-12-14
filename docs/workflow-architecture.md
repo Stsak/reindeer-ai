@@ -278,7 +278,7 @@ The demo uses **SQLite plus a local folder**. The point of the demo is the agent
 
 ### 9.1 Document drop zone (ingest trigger)
 
-- Collapsed `+ New application` ingest strip lets analysts drag and drop or pick a **PDF or JPEG** (multiple files allowed) or launch preset scenarios.
+- Collapsed `+ New application` ingest strip lets analysts drag and drop or pick **PDF, JPEG, or `.zip`** application packets (such as those in `sample_docs/`) or launch preset scenarios.
 - On drop, the ingest step assigns an **application ID** (for example, `LF-2026-00417`), or attaches the files to an existing ID if one is selected. It also assigns a `run_id`.
 - Loan files appear in the sticky `Queue` rail with scenario, state, and status filter pills (`All`, `Review`, `Chase`, `Ready`); top-bar simulated clock and `Reset` controls (`Day N`, `+1d`, `Next`, `Reset`) manage time and resets globally. Queue events are processed synchronously by the harness (`queued` → `running` → `done`).
 - Preset buttons load fake packages that hit each path: clean, missing documents, low-confidence / conflicting revenue, borderline DSCR (P-03 vs P-07), and mixed missing-doc + policy failure.
@@ -306,7 +306,7 @@ On the Observability tab, a vertical step list for the selected run:
 
 ### 9.5 OpenTelemetry trace panel
 
-- A single-line waterfall view with real-latency durations for each run, following the span structure in section 5: `orchestrator.run` → `skill.load` / `model.step[n]` → `tool.call`, plus `policy.check`, `routing.guard`, and `state.commit`.
+- A single-line waterfall view with real-latency durations for each run, following the span structure in section 5: `orchestrator.run` → `skill.load` / `model.step[n]` → `tool.call`, plus `policy.check`, `routing.guard`, and `state.commit`. Parent tiers (`orchestrator.run`, `skill.load`, and `model.step` with tool children) are collapsible via disclosure toggles and `Collapse skills` / `Expand all` controls.
 - Clicking a `model.step` span shows its structured reasoning (**observation, conclusion, next tool call**) alongside collapsible `Output` and `Rules (7)` sections and a collapsible `Prompt & response` drawer (`System prompt`, collapsed `User context`, formatted JSON `Model response`). Also shown: model name, source (live/mock), tokens, latency, and attributes such as `loan_file_id`, `run_id`, and `outcome`.
 - Runs for one application ID are selectable from a run dropdown, so chase and re-entry history reads as one auditable chain.
 - Spans come from the server-side OpenTelemetry pipeline into SQLite; the UI reads them via `/api/run`. There is no OTLP export in this demo.
@@ -319,7 +319,7 @@ On the Observability tab, a vertical step list for the selected run:
 ### 9.7 Settings
 
 - Runtime control bar provides a `Live` / `Mock` model toggle, override status badge (`Base` / `N edited`), and `Reset overrides` backed by `GET` and `POST /api/settings`.
-- Collapsible file directory lets you inspect `skills/` (all four skill prompts plus `skills/config.json`), `prompts/` (routing system prompt), and `tools/` (`All tools (4)` schemas plus harness-owned steps).
+- Collapsible file directory lets you inspect `skills/` (all four skill prompts plus `skills/config.json`), `prompts/` (routing system prompt), and `tools/` (`All tools (4)` read-only Python handler functions in `app/tools.py` alongside JSON input schemas, plus collapsible `app/policy.py` and `app/harness.py` harness-owned handlers).
 - In-memory prompt editor (`Apply` / `Revert`) modifies prompts for subsequent runs without writing files on disk, allowing live demonstrations of prompt changes and harness guardrails.
 
 ## 10. Open questions for review

@@ -11,6 +11,7 @@ Fake data only. The agent prepares, checks, chases, and routes — it never appr
 | `app/` | SQLite harness, policy, tools, OTel→SQLite tracing, Claude/mock model, HTTP demo server |
 | `skills/` | Harness-selected skill prompts (`classification`, `extraction`, `chase_drafting`, `review_summary`) + `config.json` |
 | `ui/` | Four-tab light-mode Loan Analyst Workbench (Work queue, Observability, Dashboard, Settings) |
+| `sample_docs/` | Ready-to-drop happy & unhappy loan ZIP packets and individual PDFs/JPEGs |
 | `docs/workflow-architecture.md` | Workflow, architecture, and UI description (aligned with the code) |
 | `docs/verification.md` | Semantic eval checklist and verification results |
 
@@ -28,6 +29,6 @@ Open http://localhost:8000/
 
 - **Policy** (`policy.check_policy`) and **mock LOS writes** run in the harness — they are not model tools.
 - Model tools (`classify_document`, `extract_fields`, `request_missing_docs`, `escalate_to_human`) are locked one tool per skill.
-- **Tracing:** OpenTelemetry spans exported to SQLite (no OTLP in this demo), capturing per-step `system_prompt`, `user_prompt`, and `raw_response`.
-- **Settings:** Built-in directory for `skills/`, `prompts/`, and `tools/`, in-memory `Live` / `Mock` model toggle, and runtime prompt editing with `Reset overrides` (no files on disk are modified).
+- **Tracing:** OpenTelemetry spans exported to SQLite (no OTLP in this demo), capturing per-step `system_prompt`, `user_prompt`, and `raw_response` with a collapsible trace waterfall.
+- **Settings:** Built-in directory for `skills/`, `prompts/`, and `tools/` (showing read-only Python handler functions alongside JSON schemas), an in-memory `Live` / `Mock` model toggle, and runtime prompt editing with `Reset overrides` (no files on disk are modified).
 - Without an API key (or when toggled to Mock), the deterministic mock model drives the full flow.
