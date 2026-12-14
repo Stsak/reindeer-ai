@@ -72,16 +72,20 @@ def run_skill(ctx, name, config_key, **extra):
             ctx.steps += 1
             if ctx.steps > MAX_STEPS:
                 raise GuardrailError(f"max steps ({MAX_STEPS}) reached")
-            t0 = time.time()
-            s = mock_model.step(name, ctx, extra)
-            model_ms = round((time.time() - t0) * 1000, 2)
-            if set(s) != {"observation", "conclusion", "next_tool_call"}:
-                raise GuardrailError("model step failed schema validation")
-            call = s["next_tool_call"]
-            with ctx.span("model.step", skill=name, step=ctx.steps, model=mock_model.MODEL,
-                          source=mock_model.LAST_SOURCE,
-                          observation=s["observation"], conclusion=s["conclusion"], next_tool_call=call or "close_out",
-                          tokens=len(json.dumps(s)) // 4 + 600, latency_ms=model_ms):
+            with ctx.span("model.step", skill=name, step=ctx.steps) as set_step:
+                t0 = time.time()
+                s = mock_model.step(name, ctx, extra)
+                model_ms = round((time.time() - t0) * 1000, 2)
+                if set(s) != {"observation", "conclusion", "next_tool_call"}:
+                    raise GuardrailError("model step failed schema validation")
+                call = s["next_tool_call"]
+                set_step(model=mock_model.MODEL, source=mock_model.LAST_SOURCE,
+                         observation=s["observation"], conclusion=s["conclusion"],
+                         next_tool_call=call or "close_out",
+                         system_prompt=mock_model.LAST_TRACE.get("system_prompt"),
+                         user_prompt=mock_model.LAST_TRACE.get("user_prompt"),
+                         raw_response=mock_model.LAST_TRACE.get("raw_response"),
+                         tokens=len(json.dumps(s)) // 4 + 600, latency_ms=model_ms)
                 if call is None:
                     return
                 if call["name"] != skill["tool"] or set(call["args"]) != set(skill["args"]):
@@ -125,14 +129,18 @@ def route(ctx):
     move(ctx, "policy_check", "Running deterministic policy checks")
     evaluate(ctx)
     required, reasons = policy.required_route(ctx.policy, ctx.flags)
-    t0 = time.time()
-    p = mock_model.propose(ctx)
-    model_ms = round((time.time() - t0) * 1000, 2)
     ctx.steps += 1
-    with ctx.span("model.step", skill="routing", step=ctx.steps, model=mock_model.MODEL, source=mock_model.LAST_SOURCE,
-                  observation=p["observation"], conclusion=p["conclusion"], next_tool_call="close_out",
-                  proposed_state=p["proposed_state"], tokens=len(json.dumps(p)) // 4 + 200, latency_ms=model_ms):
-        pass
+    with ctx.span("model.step", skill="routing", step=ctx.steps) as set_step:
+        t0 = time.time()
+        p = mock_model.propose(ctx)
+        model_ms = round((time.time() - t0) * 1000, 2)
+        set_step(model=mock_model.MODEL, source=mock_model.LAST_SOURCE,
+                 observation=p["observation"], conclusion=p["conclusion"],
+                 next_tool_call="close_out", proposed_state=p["proposed_state"],
+                 system_prompt=mock_model.LAST_TRACE.get("system_prompt"),
+                 user_prompt=mock_model.LAST_TRACE.get("user_prompt"),
+                 raw_response=mock_model.LAST_TRACE.get("raw_response"),
+                 tokens=len(json.dumps(p)) // 4 + 200, latency_ms=model_ms)
     verdict = "approved" if p["proposed_state"] == required else "overridden"
     with ctx.span("routing.guard", proposed_state=p["proposed_state"], required_state=required,
                   verdict=verdict, reasons=reasons):
@@ -191,8 +199,12 @@ def on_documents(ctx, payload):
     cancel_timers(ctx)
     move(ctx, "classifying", "New documents received")
     run_skill(ctx, "classification", ctx.event_type)
+    if any(d["status"] == "new" for d in ctx.docs()):
+        raise GuardrailError("classification exited with unclassified documents")
     move(ctx, "extracting", "Documents classified")
     run_skill(ctx, "extraction", ctx.event_type)
+    if any(d["status"] == "classified" and d["doc_type"] != "other" for d in ctx.docs()):
+        raise GuardrailError("extraction exited with unextracted documents")
     cross_check(ctx)
     route(ctx)
 
@@ -225,8 +237,10 @@ def on_analyst(ctx, payload):
         route(ctx)
     elif a == "request_docs":
         evaluate(ctx)
-        commit(ctx, "customer_chase", "Analyst requested documents")
+        if not ctx.missing:
+            raise GuardrailError("no missing documents to request")
         run_skill(ctx, "chase_drafting", "analyst_request_docs")
+        commit(ctx, "customer_chase", "Analyst requested documents")
     elif a == "clear":
         commit(ctx, "underwriting_ready", "Analyst cleared exception (credit-officer sign-off recorded)")
     elif a == "withdraw":

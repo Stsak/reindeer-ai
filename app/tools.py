@@ -64,7 +64,7 @@ def request_missing_docs(ctx, missing_items, explanation, marker=0):
 def escalate_to_human(ctx, reason_codes, summary, citations):
     rules = {r["rule"] for r in ctx.policy}
     for c in citations:
-        if ("rule" in c and c["rule"] not in rules) or ("field" in c and c["field"] not in ctx.fields):
+        if (c.get("rule") and c["rule"] not in rules) or (c.get("field") and c["field"] not in ctx.fields):
             raise GuardrailError(f"citation not in run context: {c}")
     ctx.conn.execute("UPDATE review_queue SET status='superseded' WHERE app_id=? AND status='open'", (ctx.app_id,))
     cur = ctx.conn.execute(

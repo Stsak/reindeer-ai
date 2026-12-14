@@ -1,572 +1,746 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reindeer · Loan Intake Agent</title>
 <style>
-  :root { --bg:#0f141c; --panel:#171d28; --card:#1e2633; --line:#2a3344; --text:#e8ecf3; --muted:#8b95a8; --accent:#5b9fd4; }
+  :root {
+    --bg: #f6f8fa; --surface: #ffffff; --surface-2: #f8fafc; --hover: #f1f5f9;
+    --border: #e2e8f0; --border-strong: #cbd5e1;
+    --text: #0f172a; --text-2: #475569; --muted: #64748b; --dim: #94a3b8;
+    --accent: #2563eb; --accent-soft: #eff6ff;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", sans-serif;
+  }
   * { box-sizing: border-box; }
-  body { margin:0; font:13px/1.45 "IBM Plex Sans", "Segoe UI", sans-serif; background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
-  header { display:flex; gap:12px; align-items:center; padding:10px 16px; background:#0a0e14; border-bottom:1px solid var(--line); }
-  header h1 { font:600 15px/1.2 "IBM Plex Sans", sans-serif; margin:0; flex:1; letter-spacing:.01em; }
-  nav.tabs {
-    display:flex; gap:10px; align-items:flex-end;
-    padding:16px 20px 0;
-    min-height: 56px;
-    background:
-      linear-gradient(180deg, rgba(8,11,16,.92) 0%, rgba(16,22,31,.78) 50%, rgba(23,29,40,.55) 100%);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border-bottom: none;
-    position: relative;
+  html, body { height: 100%; }
+  body { margin: 0; font: 13px/1.5 var(--sans); font-variant-numeric: tabular-nums; background: var(--bg); color: var(--text); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+
+  .progress-bar { position: fixed; inset: 0 0 auto 0; height: 2px; z-index: 100; pointer-events: none; opacity: 0; background: linear-gradient(90deg, transparent, var(--accent), #6366f1, transparent); background-size: 200% 100%; }
+  body.busy .progress-bar { opacity: 1; animation: move 1.1s linear infinite; }
+  @keyframes move { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+
+  header.topbar { position: sticky; top: 0; z-index: 40; height: 54px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; background: rgba(255,255,255,.94); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .brand-mark { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: var(--accent-soft); border: 1px solid #bfdbfe; color: var(--accent); }
+  .brand-sub { color: var(--muted); font-weight: 400; }
+
+  nav.tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--hover); border: 1px solid var(--border); }
+  nav.tabs button.tab { border: none; background: transparent; color: var(--muted); font: 500 12.5px/1 var(--sans); padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+  nav.tabs button.tab:hover { color: var(--text); }
+  nav.tabs button.tab.active { color: var(--text); background: var(--surface); box-shadow: 0 1px 2px rgba(15,23,42,.08); }
+
+  .header-right { display: flex; align-items: center; gap: 8px; }
+  .day-pill { padding: 5px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .day-pill b { color: var(--text); }
+  .busy-chip { display: none; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 11.5px; }
+  body.busy .busy-chip { display: inline-flex; }
+  .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #bfdbfe; border-top-color: var(--accent); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .lane { display: none; flex: 1; min-height: 0; overflow: auto; }
+  .lane.active { display: block; }
+  .lane-inner { max-width: 1280px; margin: 0 auto; padding: 18px 24px 36px; }
+
+  button { font: 500 12.5px/1.2 var(--sans); padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .12s, border-color .12s; }
+  button:hover:not(:disabled) { background: var(--accent-soft); border-color: #93c5fd; }
+  button:disabled { opacity: .5; cursor: wait; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+  button.ghost { background: transparent; border-color: var(--border); color: var(--text-2); }
+  button.ghost:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); color: var(--text); }
+  button.danger { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+  button.danger:hover:not(:disabled) { background: #fee2e2; border-color: #fca5a5; }
+  button:focus:not(:focus-visible) { outline: none; }
+  button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+  select { font: 12.5px/1.2 var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 10px; outline: none; }
+
+  details.sec { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+  details.sec > summary { list-style: none; cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 16px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); border-radius: 12px; }
+  details.sec > summary:hover { background: var(--surface-2); }
+  details.sec[open] > summary { border-bottom: 1px solid var(--border); border-radius: 12px 12px 0 0; }
+  details.sec > summary:focus:not(:focus-visible) { outline: none; }
+  details.sec > summary:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+  .sum-left { display: flex; align-items: center; gap: 8px; }
+  .sum-left::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--dim); border-bottom: 1.5px solid var(--dim); transform: rotate(-45deg); transition: transform .15s; margin-right: 2px; }
+  details.sec[open] .sum-left::before { transform: rotate(45deg); }
+  .sum-count { font: 500 11px/1 var(--sans); text-transform: none; letter-spacing: 0; color: var(--muted); background: var(--hover); padding: 4px 8px; border-radius: 999px; }
+  .sec-body { padding: 14px 16px; }
+
+  .badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 500; line-height: 1.25; white-space: nowrap; flex-shrink: 0; background: var(--hover); color: var(--text-2); border: 1px solid var(--border); }
+  .badge::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .badge.underwriting_ready, .badge.pass, .badge.ok, .badge.approved, .badge.extracted { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  .badge.customer_chase, .badge.pending, .badge.scheduled, .badge.LOW_CONFIDENCE { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+  .badge.human_review, .badge.fail, .badge.rejected, .badge.overridden, .badge.guardrail, .badge.HARD_RULE_FAIL, .badge.SLA_EXPIRED { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+  .badge.conflict, .badge.POLICY_CONFLICT { background: #f5f3ff; color: #6d28d9; border-color: #ddd6fe; }
+  .badge.MISSING_DOCS, .badge.held, .badge.live { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+  .badge.canceled, .badge.withdrawn { background: #f1f5f9; color: var(--muted); border-color: var(--border); text-decoration: line-through; }
+
+  .ingest-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .drop { flex: 1 1 280px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 14px; border-radius: 10px; border: 1px dashed var(--border-strong); background: var(--surface-2); color: var(--muted); font-size: 12.5px; }
+  .drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+  .drop input[type=file] { display: none; }
+  .attach-wrap { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12px; }
+  .presets-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+  /* Analyst triage rail */
+  .split { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .rail { position: sticky; top: 70px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px rgba(15,23,42,.04); overflow: hidden; }
+  .rail-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--border); }
+  .rail-title { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); margin-bottom: 8px; }
+  .filter-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pill-btn { padding: 4px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); cursor: pointer; }
+  .pill-btn:hover { background: var(--hover); border-color: var(--border-strong); }
+  .pill-btn.active { background: var(--text); border-color: var(--text); color: #fff; }
+  .rail-list { padding: 8px; max-height: calc(100vh - 200px); overflow: auto; }
+  .file-row { display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; border-radius: 9px; border: 1px solid transparent; cursor: pointer; margin-bottom: 3px; }
+  .file-row:hover { background: var(--hover); }
+  .file-row.sel { background: var(--accent-soft); border-color: #bfdbfe; }
+  .file-row-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .file-row .biz { font-weight: 600; font-size: 13px; color: var(--text); line-height: 1.3; }
+  .file-row .amt { font: 600 12px/1.2 var(--mono); color: var(--text-2); flex-shrink: 0; }
+  .file-row-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .file-row .sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .file-row .badge { padding: 2px 8px; font-size: 10.5px; }
+
+  /* Case workspace */
+  .case-head { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+  .hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .hero-left { min-width: 0; }
+  .case-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .case-name { font-size: 18px; font-weight: 600; letter-spacing: -.015em; margin: 0; }
+  .case-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; color: var(--muted); font-size: 12px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-shrink: 0; }
+  .upload-note { margin-top: 8px; font-size: 12px; color: #047857; }
+
+  /* Priority-first action banner */
+  .banner { border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+  .banner.review { background: #fffafb; border-color: #fecaca; }
+  .banner.chase { background: #fffdf5; border-color: #fde68a; }
+  .banner.ready { background: #f6fef9; border-color: #a7f3d0; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .banner.withdrawn { background: var(--surface-2); border-color: var(--border); }
+  .banner-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .banner-title { font-size: 13.5px; font-weight: 600; }
+  .review-summary { margin: 8px 0 10px; font-size: 13px; line-height: 1.55; color: var(--text); }
+  .cite-list { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 5px; }
+  .cite-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 6px 10px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; color: var(--text-2); }
+  .cite-key { font: 600 11.5px/1.2 var(--mono); color: #1d4ed8; }
+  .cite-src { font: 11px/1.2 var(--mono); color: var(--muted); margin-left: auto; }
+
+  /* 5-col financial snapshot */
+  .snap-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .snap { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; box-shadow: 0 1px 2px rgba(15,23,42,.03); }
+  .snap.warn { border-color: #fde68a; background: #fffdf5; }
+  .snap.bad { border-color: #fecaca; background: #fffafb; }
+  .snap.good { border-color: #a7f3d0; background: #f6fef9; }
+  .snap .l { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .snap .v { font-size: 17px; font-weight: 600; letter-spacing: -.015em; margin-top: 2px; }
+  .snap .s { font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+  .timeline { position: relative; height: 64px; margin: 8px 28px 10px; }
+  .timeline .barline, .timeline .barfill { position: absolute; top: 34px; left: 0; height: 3px; border-radius: 999px; }
+  .timeline .barline { right: 0; background: var(--border); }
+  .timeline .barfill { background: linear-gradient(90deg, #10b981, var(--accent)); }
+  .timeline .m { position: absolute; top: 29px; transform: translateX(-50%); text-align: center; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .timeline .m i { display: block; width: 11px; height: 11px; margin: 0 auto 6px; border-radius: 50%; background: var(--surface); border: 2px solid var(--border-strong); }
+  .timeline .m.done { color: var(--text); font-weight: 500; }
+  .timeline .m.done i { background: #10b981; border-color: #a7f3d0; }
+  .timeline .m.sla i { border-color: #fca5a5; }
+  .timeline .m.sla.done i { background: #ef4444; border-color: #fecaca; }
+  .timeline .now-pill { position: absolute; top: 2px; transform: translateX(-50%); padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); border: 1px solid #bfdbfe; color: #1d4ed8; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+  .timeline .now-stem { position: absolute; top: 23px; height: 14px; width: 2px; transform: translateX(-50%); background: var(--accent); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; font-size: 12.5px; }
+  th { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding-top: 2px; }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: var(--surface-2); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .empty { color: var(--dim); font-size: 12.5px; padding: 6px 2px; }
+
+  .check-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+  .check-item { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
+  .check-item:hover { background: var(--hover); border-color: var(--border-strong); }
+  .check-item input { accent-color: var(--accent); margin: 0; }
+
+  .msg-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+  .msg-card:last-child { margin-bottom: 0; }
+  .msg-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .msg-body { font: 13px/1.6 var(--sans); color: var(--text); white-space: pre-wrap; margin: 0; }
+
+  .obs-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; margin-bottom: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+  .steps-flow { display: flex; flex-direction: column; gap: 8px; }
+  .step { border-radius: 9px; padding: 10px 14px; background: var(--surface-2); border: 1px solid var(--border); }
+  .step.tool { margin-left: 18px; background: #f0fdf4; border-color: #bbf7d0; }
+  .step.model { background: #faf5ff; border-color: #e9d5ff; }
+  .step.guard, .step.commit { background: #fffbeb; border-color: #fde68a; }
+  .step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .step-title { font-weight: 600; }
+  .step-meta { font-size: 11.5px; color: var(--muted); margin-left: auto; }
+  .kv-grid { display: grid; grid-template-columns: 92px 1fr; gap: 4px 10px; margin-top: 8px; font-size: 12.5px; }
+  .k { color: var(--muted); font-weight: 500; }
+  code { font-family: var(--mono); font-size: 11.5px; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); color: #1e293b; }
+  pre { white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; font: 11.5px/1.5 var(--mono); background: var(--surface-2); border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px; color: #1e293b; }
+
+  .wf-list { display: flex; flex-direction: column; gap: 2px; }
+  .wf-row { display: grid; grid-template-columns: minmax(200px, 270px) 1fr 72px; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+  .wf-row:hover { background: var(--hover); }
+  .wf-row.sel { background: var(--accent-soft); }
+  .wf-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wf-track { position: relative; height: 12px; background: var(--hover); border-radius: 999px; overflow: hidden; }
+  .wf-track span { position: absolute; top: 2px; height: 8px; border-radius: 999px; background: linear-gradient(90deg, #6366f1, var(--accent)); min-width: 4px; }
+  .wf-dur { text-align: right; color: var(--muted); font: 11px/1 var(--mono); white-space: nowrap; }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .kpi { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .kpi.gold { background: #fffdf5; border-color: #f3e3b8; }
+  .kpi .n { font-size: 21px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; }
+  .kpi.gold .n { color: #92400e; }
+  .kpi .n.model-name { font-size: 14px; font-family: var(--mono); word-break: break-word; }
+  .kpi .l { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-top: 4px; }
+  .dash-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .bar-row { display: grid; grid-template-columns: 140px 1fr 48px; gap: 10px; align-items: center; margin: 7px 0; font-size: 12px; }
+  .bar-row span:first-child { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar-row span:last-child { text-align: right; color: var(--muted); font-family: var(--mono); }
+  .bar { height: 7px; background: var(--hover); border-radius: 999px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), #6366f1); }
+  .run-row .id { font: 600 12.5px/1.2 var(--mono); }
+  .dir-group { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--muted); padding: 8px 10px 4px; }
+  textarea.prompt-ed { width: 100%; min-height: 220px; font: 12px/1.55 var(--mono); color: var(--text); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 8px; padding: 10px 12px; resize: vertical; outline: none; }
+  textarea.prompt-ed:focus { border-color: var(--accent); background: var(--surface); }
+  details.step-io { margin-top: 8px; border-top: 1px solid rgba(15,23,42,.08); padding-top: 6px; }
+  details.step-io > summary { cursor: pointer; font-size: 11.5px; font-weight: 500; color: var(--text-2); user-select: none; }
+
+  @media (max-width: 960px) {
+    .split { grid-template-columns: 1fr; } .rail { position: static; } .rail-list { max-height: 220px; } .hero-top { flex-wrap: wrap; }
+    .snap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-cols { grid-template-columns: 1fr; }
+    header.topbar { padding: 0 14px; }
   }
-  nav.tabs::before {
-    content:""; position:absolute; inset:0 0 2px 0;
-    background: linear-gradient(180deg, rgba(255,255,255,.03), transparent 55%);
-    pointer-events:none;
-  }
-  nav.tabs::after {
-    content:""; position:absolute; left:0; right:0; bottom:0; height:1px;
-    background: linear-gradient(90deg, rgba(90,110,140,.15), rgba(90,110,140,.3) 40%, rgba(90,110,140,.15));
-    z-index: 0;
-    pointer-events: none;
-  }
-  nav.tabs button.tab {
-    position: relative; z-index: 1; margin:0;
-    min-height: 42px; min-width: 148px;
-    padding: 12px 28px 13px;
-    font-size: 13px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase;
-    color: rgba(210,218,230,.82);
-    border: 1px solid rgba(255,255,255,.08);
-    border-bottom: 1px solid rgba(90,110,140,.35);
-    border-radius: 14px 14px 0 0;
-    background:
-      linear-gradient(160deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,.03) 32%, rgba(18,24,34,.48) 100%);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.11),
-      inset 0 -8px 12px rgba(0,0,0,.12),
-      0 3px 8px rgba(0,0,0,.32);
-    transform: translateY(5px);
-    transition: transform .14s ease, color .14s ease, background .14s ease, box-shadow .14s ease, border-color .14s ease;
-    cursor: pointer;
-  }
-  nav.tabs button.tab:hover {
-    color: #f4f7fb;
-    border-color: rgba(140,180,220,.42);
-    background:
-      linear-gradient(160deg, rgba(120,170,220,.28) 0%, rgba(255,255,255,.08) 40%, rgba(28,36,50,.72) 100%);
-    box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.18),
-      0 4px 14px rgba(0,0,0,.4);
-    transform: translateY(2px);
-  }
-  nav.tabs button.tab:focus-visible {
-    outline: 2px solid rgba(120,180,230,.75);
-    outline-offset: 3px;
-  }
-  nav.tabs button.tab:active:not(.active) {
-    transform: translateY(4px);
-    box-shadow:
-      inset 0 2px 4px rgba(0,0,0,.35),
-      0 1px 3px rgba(0,0,0,.25);
-  }
-  nav.tabs button.tab.active {
-    z-index: 5; color: #ffffff; font-weight: 600;
-    min-height: 48px;
-    padding: 13px 28px 15px;
-    transform: translateY(0);
-    border-color: rgba(160,200,235,.42);
-    border-bottom: none;
-    background:
-      linear-gradient(180deg, rgba(120,175,225,.28) 0%, rgba(40,52,70,.92) 45%, var(--panel) 100%);
-    box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.28),
-      inset 1px 0 0 rgba(255,255,255,.06),
-      inset -1px 0 0 rgba(0,0,0,.16),
-      0 -3px 10px rgba(0,0,0,.38),
-      3px 0 8px rgba(0,0,0,.18),
-      -2px 0 6px rgba(0,0,0,.14);
-  }
-  nav.tabs button.tab.active::before {
-    content:""; position:absolute; left:14px; right:14px; top:1px; height:2px;
-    border-radius: 2px;
-    background: linear-gradient(90deg, transparent, rgba(180,210,240,.9), transparent);
-    box-shadow: 0 0 10px rgba(120,180,230,.35);
-  }
-  nav.tabs button.tab.active::after {
-    content:""; position:absolute; left:-1px; right:-1px; bottom:-3px; height:6px;
-    background: var(--panel);
-    border-left: 1px solid rgba(160,200,235,.42);
-    border-right: 1px solid rgba(160,200,235,.42);
-    z-index: 6;
-  }
-  main {
-    flex:1; min-height:0; display:flex; flex-direction:column;
-    background: var(--panel);
-    border-top: none;
-    box-shadow: inset 0 16px 30px rgba(0,0,0,.22);
-    position: relative; z-index: 2;
-  }
-  .lane { display:none; flex:1; flex-direction:column; min-height:0; overflow:hidden; }
-  .lane.active { display:flex; }
-  .lane-body { flex:1; overflow:auto; padding:16px 20px; max-width:1100px; }
-  button { font:inherit; padding:5px 9px; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:4px; cursor:pointer; margin:2px; }
-  button:hover { border-color:var(--accent); }
-  button.primary { background:#243447; border-color:#3a5f82; }
-  button.danger { border-color:#6b3030; color:#f0b4b4; }
-  .drop { border:1px dashed #3a4558; border-radius:6px; padding:14px; text-align:center; color:var(--muted); margin-bottom:8px; background:#141a24; }
-  .drop.over { border-color:var(--accent); background:#182230; }
-  .badge { display:inline-block; padding:1px 7px; border-radius:3px; font-size:11px; background:#2a3344; color:#c5cddd; }
-  .underwriting_ready,.pass,.ok,.approved { background:#1c3a2a; color:#9fd9b5; }
-  .customer_chase,.pending,.scheduled { background:#3a3218; color:#e6d08a; }
-  .human_review,.fail,.rejected,.overridden,.guardrail { background:#3a1c1c; color:#f0a8a8; }
-  .conflict { background:#2e2040; color:#d2b4f0; }
-  .canceled,.withdrawn { background:#222833; color:#6f7787; text-decoration:line-through; }
-  .file-row,.run-row { display:grid; grid-template-columns:1fr auto; gap:6px; padding:8px 10px; border:1px solid var(--line); border-radius:5px; margin-bottom:6px; cursor:pointer; background:var(--card); }
-  .file-row.sel,.run-row.sel { border-color:var(--accent); background:#1a2433; }
-  .file-row .id,.run-row .id { font-weight:600; }
-  .sub { color:var(--muted); font-size:12px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-bottom:10px; }
-  .card h3 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
-  .legend {
-    display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center;
-    padding:10px 12px; margin-bottom:12px; border-radius:8px;
-    background: rgba(255,255,255,.03); border:1px solid var(--line);
-  }
-  .legend .item { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#c5cddd; }
-  .legend i {
-    width:12px; height:12px; border-radius:3px; display:inline-block;
-    box-shadow: inset 0 0 0 1px rgba(255,255,255,.15);
-  }
-  .sec {
-    background: var(--card); border:1px solid var(--line); border-radius:8px;
-    margin-bottom:10px; overflow:hidden;
-    border-left: 4px solid var(--sec, #3a4558);
-  }
-  .sec > summary {
-    list-style:none; cursor:pointer; user-select:none;
-    display:flex; align-items:center; gap:8px;
-    padding:10px 12px; font-size:12px; letter-spacing:.05em; text-transform:uppercase;
-    color:#d5dbe6; background: linear-gradient(90deg, color-mix(in srgb, var(--sec) 18%, transparent), transparent 70%);
-  }
-  .sec > summary::-webkit-details-marker { display:none; }
-  .sec > summary::before {
-    content:""; width:0; height:0;
-    border-left:5px solid #9aa6b8; border-top:4px solid transparent; border-bottom:4px solid transparent;
-    transition: transform .12s ease;
-  }
-  .sec[open] > summary::before { transform: rotate(90deg); }
-  .sec > summary .dot {
-    width:10px; height:10px; border-radius:2px; background: var(--sec);
-    box-shadow: 0 0 0 1px rgba(255,255,255,.12);
-  }
-  .sec-body { padding:4px 12px 12px; border-top:1px solid rgba(255,255,255,.04); }
-  .sec-ingest { --sec: #5b9fd4; }
-  .sec-files { --sec: #6bb8a0; }
-  .sec-review { --sec: #7aa2d4; }
-  .sec-documents { --sec: #4ec4c8; }
-  .sec-flags { --sec: #e0a35b; }
-  .sec-missing { --sec: #e6c35c; }
-  .sec-chase { --sec: #d98b4a; }
-  .sec-analyst { --sec: #b08ae0; }
-  .sec-trace { --sec: #9b7ad6; }
-  .sec-audit { --sec: #6dbe8a; }
-  .sec-metrics { --sec: #5bb8e0; }
-  .sec-cost { --sec: #c9a24a; }
-  .model-chip {
-    display:inline-flex; align-items:center; gap:6px; padding:4px 10px; margin:2px 4px 2px 0;
-    border-radius:4px; font:12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
-    background: color-mix(in srgb, #c9a24a 18%, var(--card));
-    border:1px solid color-mix(in srgb, #c9a24a 45%, var(--line));
-    color:#f0e2b8;
-  }
-  .model-chip .src { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
-  .metric.cost-tile {
-    border-color: color-mix(in srgb, #c9a24a 40%, var(--line));
-    background: linear-gradient(160deg, color-mix(in srgb, #c9a24a 12%, var(--card)), var(--card));
-  }
-  .metric.cost-tile .n { color:#f0e2b8; }
-  .metric .n.model-name {
-    font-size:15px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    word-break: break-all; color:#f0e2b8;
-  }
-  table { width:100%; border-collapse:collapse; }
-  td,th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; font-size:12px; }
-  th { color:var(--muted); font-weight:500; }
-  pre { white-space:pre-wrap; margin:4px 0; font:12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background:#121821; padding:8px; border-radius:4px; color:#c9d2e0; }
-  .k { color:var(--muted); font-weight:600; }
-  .metrics { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:12px; }
-  .metric { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:10px; }
-  .metric .n { font-size:22px; font-weight:600; letter-spacing:-.02em; }
-  .metric .l { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.05em; margin-top:2px; }
-  .bar-row { display:grid; grid-template-columns:110px 1fr 36px; gap:8px; align-items:center; margin:4px 0; font-size:12px; }
-  .bar { height:8px; background:#121821; border-radius:4px; overflow:hidden; }
-  .bar > i { display:block; height:100%; background:var(--accent); }
-  .step { border-left:3px solid #3a4558; padding:6px 10px; margin:6px 0; background:#141a24; border-radius:0 4px 4px 0; }
-  .step.skill { border-color:#5b9fd4; }
-  .step.model { border-color:#9b7ad6; }
-  .step.tool { border-color:#4aa87a; margin-left:12px; }
-  .step.guard,.step.commit { border-color:#d0a24a; }
-  .timeline { position:relative; height:54px; margin:12px 28px 8px; }
-  .timeline .barline { position:absolute; top:20px; left:0; right:0; height:3px; background:#2a3344; }
-  .timeline .m { position:absolute; top:10px; transform:translateX(-50%); text-align:center; font-size:10px; color:var(--muted); }
-  .timeline .m i { display:block; width:10px; height:10px; margin:2px auto; border-radius:50%; background:#3a4558; }
-  .timeline .m.done i { background:#4aa87a; }
-  .timeline .m.sla i { background:#d14343; }
-  .timeline .now { position:absolute; top:4px; bottom:0; width:2px; background:var(--accent); }
-  .wf { display:grid; grid-template-columns:220px 1fr; gap:0 8px; }
-  .wf div { padding:2px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; font-size:12px; }
-  .wf .b { position:relative; }
-  .wf .b span { position:absolute; top:5px; height:8px; border-radius:2px; background:#9b7ad6; min-width:2px; }
-  .empty { color:var(--muted); padding:16px 4px; }
-  .split { display:grid; grid-template-columns:200px 1fr; gap:14px; }
-  .list { overflow:auto; max-height:100%; }
-  select, input[type=file] { color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:4px; }
-  .toolbar { display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin-bottom:8px; }
 </style>
 </head>
 <body>
-<header>
-  <h1>Reindeer · Loan Intake Agent</h1>
-  <span class="sub">Sim Day <b id="day">0</b></span>
-  <button class="danger" onclick="doReset()">Reset demo</button>
+<div class="progress-bar" aria-hidden="true"></div>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">R</div>
+    <div>Reindeer</div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="work" onclick="showTab('work')">Work queue</button>
+    <button class="tab" data-tab="obs" onclick="showTab('obs')">Observability</button>
+    <button class="tab" data-tab="dash" onclick="showTab('dash')">Dashboard</button>
+    <button class="tab" data-tab="settings" onclick="showTab('settings')">Settings</button>
+  </nav>
+  <div class="header-right">
+    <span class="busy-chip"><span class="spin"></span>Running</span>
+    <span class="day-pill">Day <b id="day">0</b></span>
+    <button class="ghost" onclick="act('/api/advance',{days:1})">+1d</button>
+    <button class="ghost" onclick="act('/api/advance',{})">Next</button>
+    <button class="danger" title="Reset demo loan files" onclick="doReset()">Reset</button>
+  </div>
 </header>
-<nav class="tabs" role="tablist">
-  <button class="tab active" data-tab="work" onclick="showTab('work')">Work queue</button>
-  <button class="tab" data-tab="obs" onclick="showTab('obs')">Observability</button>
-  <button class="tab" data-tab="dash" onclick="showTab('dash')">Dashboard</button>
-</nav>
+
 <main>
   <section class="lane active" id="lane-work">
-    <div class="lane-body">
-      <div class="legend" id="legend-work"></div>
-      <details class="sec sec-ingest" data-sec="ingest" open ontoggle="onSecToggle(this)">
-        <summary><span class="dot"></span>Ingest</summary>
+    <div class="lane-inner">
+      <details class="sec" data-sec="ingest" ontoggle="onSecToggle(this)">
+        <summary><span class="sum-left">+ New application</span></summary>
         <div class="sec-body">
-          <div class="drop" id="drop">Drop PDF / JPEG or <input type="file" id="pick" multiple accept=".pdf,.jpg,.jpeg"></div>
-          <div class="toolbar">Attach to <select id="target"></select></div>
-          <div class="toolbar" id="presets"></div>
+          <div class="ingest-grid">
+            <div class="drop" id="drop">
+              <span>Drop PDF or JPEG</span>
+              <button type="button" onclick="$('pick').click()">Browse</button>
+              <input type="file" id="pick" multiple accept=".pdf,.jpg,.jpeg">
+            </div>
+            <label class="attach-wrap">Attach to <select id="target"></select></label>
+          </div>
+          <div class="presets-row" id="presets"></div>
+          <div class="upload-note" id="upload-note"></div>
         </div>
       </details>
+
       <div class="split">
-        <details class="sec sec-files" data-sec="files" open ontoggle="onSecToggle(this)">
-          <summary><span class="dot"></span>Loan files</summary>
-          <div class="sec-body"><div id="files" class="list"></div></div>
-        </details>
-        <div id="work-detail"><div class="empty">—</div></div>
+        <aside class="rail">
+          <div class="rail-head">
+            <div class="rail-title"><span>Queue</span><span class="sum-count" id="files-count">0</span></div>
+            <div class="filter-pills" id="filters"></div>
+          </div>
+          <div class="rail-list" id="files"></div>
+        </aside>
+        <div id="work-detail"><div class="empty">Select or ingest a loan file to review.</div></div>
       </div>
     </div>
   </section>
 
   <section class="lane" id="lane-obs">
-    <div class="lane-body">
-      <div class="legend" id="legend-obs"></div>
-      <div class="toolbar">Run <select id="runs"></select></div>
-      <details class="sec sec-trace" data-sec="run-steps" open ontoggle="onSecToggle(this)">
-        <summary><span class="dot"></span>Orchestrator run</summary>
+    <div class="lane-inner">
+      <div class="obs-bar">
+        <div class="toolbar"><span class="k">Loan file</span><span class="mono" id="obs-app">—</span></div>
+        <label class="attach-wrap">Run <select id="runs"></select></label>
+      </div>
+      <details class="sec" data-sec="run-steps" open ontoggle="onSecToggle(this)">
+        <summary><span class="sum-left">Orchestrator run</span><span class="sum-count" id="steps-count">0</span></summary>
         <div class="sec-body"><div id="run-steps"><div class="empty">—</div></div></div>
       </details>
-      <details class="sec sec-trace" data-sec="waterfall" open ontoggle="onSecToggle(this)">
-        <summary><span class="dot"></span>Trace waterfall</summary>
+      <details class="sec" data-sec="waterfall" open ontoggle="onSecToggle(this)">
+        <summary><span class="sum-left">Trace waterfall</span><span class="sum-count" id="spans-count">0</span></summary>
         <div class="sec-body">
           <div id="wf" class="empty">—</div>
-          <pre id="attrs" class="empty">—</pre>
+          <pre id="attrs" class="empty">Select a span to inspect attributes</pre>
         </div>
       </details>
-      <details class="sec sec-audit" data-sec="audit" open ontoggle="onSecToggle(this)">
-        <summary><span class="dot"></span>Audit log</summary>
+      <details class="sec" data-sec="audit" open ontoggle="onSecToggle(this)">
+        <summary><span class="sum-left">Audit log</span><span class="sum-count" id="audit-count">0</span></summary>
         <div class="sec-body"><div id="audit" class="empty">—</div></div>
       </details>
     </div>
   </section>
 
   <section class="lane" id="lane-dash">
-    <div class="lane-body" id="dash"><div class="empty">—</div></div>
+    <div class="lane-inner" id="dash"><div class="empty">—</div></div>
+  </section>
+
+  <section class="lane" id="lane-settings">
+    <div class="lane-inner" id="settings"><div class="empty">—</div></div>
   </section>
 </main>
+
 <script>
-const S = { app: null, run: null, st: null, file: null, dash: null, tab: 'work', collapsed: new Set() };
+const S = { app: null, run: null, st: null, file: null, dash: null, cfg: null, cfgSel: 'skills/classification.md', tab: 'work', filter: 'all', toggled: {}, busy: false };
+const STATE_LABELS = {
+  received: 'Received', classifying: 'Classifying', extracting: 'Extracting', policy_check: 'Policy Check',
+  underwriting_ready: 'Underwriting Ready', customer_chase: 'Chasing Docs', human_review: 'Needs Review', withdrawn: 'Withdrawn',
+};
+const REASON_LABELS = {
+  LOW_CONFIDENCE: 'Low Confidence', POLICY_CONFLICT: 'Policy Conflict', HARD_RULE_FAIL: 'Hard Rule Fail',
+  MISSING_DOCS: 'Missing Docs', SLA_EXPIRED: 'SLA Expired',
+};
+const DOC_LABELS = {
+  application: 'Loan Application', tax_return: 'Business Tax Returns', pnl_balance_sheet: 'P&L & Balance Sheet',
+  bank_statement: 'Bank Statements', pfs: 'Personal Financial Stmt', government_id: 'Government ID',
+  formation_docs: 'Formation Docs', debt_schedule: 'Debt Schedule', other: 'Other',
+};
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const badge = (cls, label = null) => `<span class="badge ${esc(String(cls).split(':')[0])}">${esc(label || cls)}</span>`;
+const get = u => fetch(u).then(r => r.json());
+const post = (u, b = {}) => fetch(u, { method: 'POST', body: JSON.stringify(b) }).then(r => r.json())
+  .then(r => { if (r && r.error) alert(r.error); return r; });
+const money = n => n == null ? '—' : (Number(n) < 0.01 && Number(n) > 0 ? `$${Number(n).toFixed(4)}` : `$${Number(n).toFixed(2)}`);
+const compactUsd = n => n == null ? '—' : n >= 1e6 ? `$${(n / 1e6).toFixed(2).replace(/\.00$/, '')}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : `$${Number(n).toLocaleString()}`;
+const fullUsd = n => n == null ? '—' : `$${Number(n).toLocaleString()}`;
+
 function showTab(name) {
   S.tab = name;
   document.querySelectorAll('nav.tabs .tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('main .lane').forEach(p => p.classList.toggle('active', p.id === 'lane-' + name));
 }
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-const badge = s => `<span class="badge ${esc(String(s).split(':')[0])}">${esc(s)}</span>`;
-const get = u => fetch(u).then(r => r.json());
-const post = (u, b={}) => fetch(u,{method:'POST',body:JSON.stringify(b)}).then(r=>r.json())
-  .then(r => { if (r && r.error) alert(r.error); return r; });
 
-const LEGEND = [
-  ['ingest', 'Ingest'],
-  ['files', 'Loan files'],
-  ['review', 'Review'],
-  ['documents', 'Documents'],
-  ['flags', 'Flags'],
-  ['missing', 'Missing'],
-  ['chase', 'Chase'],
-  ['analyst', 'Analyst'],
-  ['trace', 'Traces'],
-  ['audit', 'Audit'],
-  ['metrics', 'Metrics'],
-  ['cost', 'Model & cost'],
-];
-const COLORS = {
-  ingest:'#5b9fd4', files:'#6bb8a0', review:'#7aa2d4', documents:'#4ec4c8',
-  flags:'#e0a35b', missing:'#e6c35c', chase:'#d98b4a', analyst:'#b08ae0',
-  trace:'#9b7ad6', audit:'#6dbe8a', metrics:'#5bb8e0', cost:'#c9a24a',
-};
-const money = n => n == null ? '—' : (Number(n) < 0.01 && Number(n) > 0
-  ? `$${Number(n).toFixed(4)}` : `$${Number(n).toFixed(2)}`);
-function legendHtml(keys) {
-  return keys.map(([k, label]) =>
-    `<span class="item"><i style="background:${COLORS[k]}"></i>${esc(label)}</span>`).join('');
+function setBusy(on) {
+  S.busy = on;
+  document.body.classList.toggle('busy', on);
+  document.querySelectorAll('button:not(.tab):not(.pill-btn):not([data-disabled])').forEach(b => { b.disabled = on; });
 }
+
 function onSecToggle(el) {
   const id = el.dataset.sec;
-  if (!id) return;
-  if (el.open) S.collapsed.delete(id); else S.collapsed.add(id);
+  if (id) S.toggled[id] = el.open;
 }
-function sec(id, kind, title, body, defaultOpen = true) {
-  const open = S.collapsed.has(id) ? false : defaultOpen;
-  return `<details class="sec sec-${kind}" data-sec="${id}" ${open ? 'open' : ''} ontoggle="onSecToggle(this)">
-    <summary><span class="dot"></span>${esc(title)}</summary>
+
+function sec(id, title, body, count = null, defaultOpen = true) {
+  const open = (id in S.toggled ? S.toggled[id] : defaultOpen) ? 'open' : '';
+  const c = count != null ? `<span class="sum-count">${esc(count)}</span>` : '';
+  return `<details class="sec" data-sec="${id}" ${open} ontoggle="onSecToggle(this)">
+    <summary><span class="sum-left">${esc(title)}</span>${c}</summary>
     <div class="sec-body">${body}</div></details>`;
-}
-function restoreOpen() {
-  document.querySelectorAll('details.sec[data-sec]').forEach(el => {
-    el.open = !S.collapsed.has(el.dataset.sec);
-  });
 }
 
 async function act(u, b) {
-  const r = await post(u, b);
-  if (r && r.app_id) S.app = r.app_id;
-  S.run = null;
-  await refresh();
+  setBusy(true);
+  try {
+    const r = await post(u, b);
+    if (r && r.app_id) S.app = r.app_id;
+    S.run = null;
+    await refresh();
+  } finally { setBusy(false); }
 }
 
 async function doReset() {
-  await post('/api/reset');
-  S.app = S.run = S.file = null;
-  await refresh();
+  setBusy(true);
+  try {
+    await post('/api/reset');
+    S.app = S.run = S.file = null;
+    S.filter = 'all';
+    $('upload-note').textContent = '';
+    await refresh();
+  } finally { setBusy(false); }
 }
 
 async function refresh() {
-  const [st, dash] = await Promise.all([get('/api/state'), get('/api/dashboard')]);
-  S.st = st; S.dash = dash;
+  const [st, dash, cfg] = await Promise.all([get('/api/state'), get('/api/dashboard'), S.cfg || get('/api/settings')]);
+  S.st = st; S.dash = dash; S.cfg = cfg;
   $('day').textContent = st.day;
-  if ($('legend-work') && !$('legend-work').dataset.ready) {
-    $('legend-work').dataset.ready = '1';
-    $('legend-work').innerHTML = legendHtml(LEGEND.filter(([k]) =>
-      ['ingest','files','review','documents','flags','missing','chase','analyst'].includes(k)));
-  }
-  if ($('legend-obs') && !$('legend-obs').dataset.ready) {
-    $('legend-obs').dataset.ready = '1';
-    $('legend-obs').innerHTML = legendHtml(LEGEND.filter(([k]) => ['trace','audit'].includes(k)));
-  }
+  const ingestEl = document.querySelector('details[data-sec="ingest"]');
+  if (ingestEl) ingestEl.open = 'ingest' in S.toggled ? S.toggled.ingest : st.files.length === 0;
+
   if (!$('presets').dataset.ready) {
     $('presets').dataset.ready = '1';
-    $('presets').innerHTML = Object.entries(st.scenarios).map(([k,v]) =>
-      `<button class="primary" onclick="act('/api/preset',{scenario:'${k}'})">${esc(v)}</button>`).join('');
+    $('presets').innerHTML = Object.entries(st.scenarios).map(([k, v]) => `<button onclick="act('/api/preset',{scenario:'${k}'})">${esc(v)}</button>`).join('');
   }
   const t = $('target').value;
   $('target').innerHTML = '<option value="">New application</option>' +
-    st.files.map(f => `<option ${f.app_id===t?'selected':''}>${f.app_id}</option>`).join('');
-  if (!S.app && st.files.length) S.app = st.files[0].app_id;
-  $('files').innerHTML = st.files.length ? st.files.map(f =>
-    `<div class="file-row ${f.app_id===S.app?'sel':''}" onclick="S.app='${f.app_id}';S.run=null;refresh()">
-      <div><div class="id">${f.app_id}</div><div class="sub">${esc(f.scenario||'upload')}</div></div>
-      <div>${badge(f.state)}</div></div>`).join('') : '<div class="empty">—</div>';
+    st.files.map(f => `<option ${f.app_id === t ? 'selected' : ''}>${f.app_id}</option>`).join('');
+
+  const counts = {
+    all: st.files.length,
+    human_review: st.files.filter(f => f.state === 'human_review').length,
+    customer_chase: st.files.filter(f => f.state === 'customer_chase').length,
+    underwriting_ready: st.files.filter(f => f.state === 'underwriting_ready').length,
+  };
+  $('filters').innerHTML = [['all', 'All'], ['human_review', 'Review'], ['customer_chase', 'Chase'], ['underwriting_ready', 'Ready']]
+    .map(([k, lbl]) => `<button class="pill-btn ${S.filter === k ? 'active' : ''}" onclick="S.filter='${k}';refresh()">${lbl} ${counts[k]}</button>`).join('');
+
+  const visible = S.filter === 'all' ? st.files : st.files.filter(f => f.state === S.filter);
+  if ((!S.app || !visible.some(f => f.app_id === S.app)) && visible.length) S.app = visible[0].app_id;
+  $('files-count').textContent = st.files.length;
+  $('files').innerHTML = visible.length ? visible.map(f => `<div class="file-row ${f.app_id === S.app ? 'sel' : ''}" onclick="S.app='${f.app_id}';S.run=null;refresh()">
+      <div class="file-row-top"><span class="biz">${esc(f.business_name || f.app_id)}</span>${f.requested_amount ? `<span class="amt">${compactUsd(f.requested_amount)}</span>` : ''}</div>
+      <div class="file-row-meta"><span class="sub mono">${f.business_name ? f.app_id : ''}</span>${badge(f.state, STATE_LABELS[f.state] || f.state)}</div>
+    </div>`).join('') : '<div class="empty">No loan files.</div>';
+
   renderDash(dash);
-  restoreOpen();
+  renderSettings();
   if (S.app) await renderSelected();
   else {
-    $('work-detail').innerHTML = '<div class="empty">—</div>';
+    $('work-detail').innerHTML = '<div class="empty">Select or ingest a loan file to review.</div>';
+    $('obs-app').textContent = '—';
+    $('steps-count').textContent = $('spans-count').textContent = $('audit-count').textContent = '0';
     $('run-steps').innerHTML = $('wf').innerHTML = $('audit').innerHTML = '<div class="empty">—</div>';
+    $('attrs').className = 'empty'; $('attrs').textContent = 'Select a span to inspect attributes';
     $('runs').innerHTML = '';
   }
+  if (S.busy) setBusy(true);
 }
 
 async function renderSelected() {
   const d = await get('/api/file?app_id=' + S.app);
   S.file = d;
-  if (!S.run && d.runs.length) S.run = d.runs[d.runs.length-1].run_id;
+  if (!S.run && d.runs.length) S.run = d.runs[d.runs.length - 1].run_id;
   renderWork(d);
-  $('runs').innerHTML = d.runs.map((r,i) =>
-    `<option value="${r.run_id}" ${r.run_id===S.run?'selected':''}>#${i+1} ${r.event_type} → ${r.final_state}</option>`).join('');
-  $('audit').innerHTML = d.audit.length ? `<table><tr><th>Day</th><th>Action</th><th>Reason</th></tr>${
+  $('obs-app').textContent = d.file.app_id;
+  $('runs').innerHTML = d.runs.map((r, i) =>
+    `<option value="${r.run_id}" ${r.run_id === S.run ? 'selected' : ''}>#${i + 1} ${r.event_type} → ${r.final_state}</option>`).join('');
+  $('audit-count').textContent = d.audit.length;
+  $('audit').innerHTML = d.audit.length ? `<table><thead><tr><th>Day</th><th>Action</th><th>Reason</th></tr></thead><tbody>${
     d.audit.slice().reverse().map(a => `<tr><td>${a.day}</td><td>${esc(a.action)}</td><td class="sub">${esc(a.reason)}</td></tr>`).join('')
-  }</table>` : '<div class="empty">—</div>';
+  }</tbody></table>` : '<div class="empty">—</div>';
   if (S.run) renderObs(await get('/api/run?run_id=' + S.run));
-  else { $('run-steps').innerHTML = $('wf').innerHTML = '<div class="empty">—</div>'; }
+  else {
+    $('steps-count').textContent = $('spans-count').textContent = '0';
+    $('run-steps').innerHTML = $('wf').innerHTML = '<div class="empty">—</div>';
+    $('attrs').className = 'empty'; $('attrs').textContent = 'Select a span to inspect attributes';
+  }
 }
 
-function flagged(fields) {
-  return Object.entries(fields||{}).filter(([,f]) => f.confidence < 0.95 || f.conflicts_with);
+function renderCitation(c) {
+  if (!c || typeof c !== 'object') return `<li><span>${esc(c)}</span></li>`;
+  if (c.rule || c.type === 'rule') {
+    const detail = (c.detail || (c.status ? `status ${c.status}` : '')) + (c.dscr != null ? ` · DSCR ${c.dscr}` : '');
+    return `<li><span class="cite-key">${esc(c.rule || c.id || 'Rule')}</span><span>${esc(detail)}</span></li>`;
+  }
+  const doc = (c.source && c.source.document_id) || c.document_id;
+  const page = (c.source && c.source.page) ?? c.page;
+  const src = doc ? `${doc}${page != null ? ' p.' + page : ''}` : '';
+  const detail = (c.detail || (c.value != null ? `value ${c.value}` : '')) + (c.confidence != null ? ` (conf ${c.confidence})` : '');
+  return `<li><span class="cite-key">${esc(c.field || c.id || 'Citation')}</span><span>${esc(detail)}</span>${src ? `<span class="cite-src">${esc(src)}</span>` : ''}</li>`;
+}
+
+function policyInputs(r) {
+  const x = r.inputs || {};
+  if (r.rule === 'P-01' && x.requested_amount != null) return fullUsd(x.requested_amount);
+  if (r.rule === 'P-02' && x.years_in_business != null) return `${x.years_in_business} yrs`;
+  if (r.rule === 'P-03') return x.dscr != null ? `DSCR ${x.dscr} · NOI ${compactUsd(x.net_operating_income)}` : '—';
+  if (r.rule === 'P-04' && x.guarantor_fico != null) return `FICO ${x.guarantor_fico}`;
+  if (r.rule === 'P-05' && x.industry_naics) return `NAICS ${x.industry_naics}`;
+  if (r.rule === 'P-06') return (x.missing || []).length ? `Missing: ${x.missing.map(m => DOC_LABELS[m] || m).join(', ')}` : 'Complete';
+  if (r.rule === 'P-07') return x.collateral_ltv != null ? `DSCR ${x.dscr} · LTV ${Math.round(x.collateral_ltv * 100)}%` : '—';
+  return '—';
 }
 
 function renderWork(d) {
-  const f = d.file, st = S.st, open = st.review.filter(r => r.app_id===f.app_id && r.status==='open');
-  const flags = flagged(f.fields);
-  const day0 = f.chase_day0, day = st.day;
-  const fired = new Set(d.timers.filter(t => t.status==='done').map(t => t.due_day - (day0??0)));
-  const pos = n => `${(n/12)*100}%`;
-  const tl = day0==null ? '' : `<div class="timeline"><div class="barline"></div>${
-    [[0,'Day 0'],[3,'Day 3'],[7,'Day 7'],[10,'Day 10']].map(([m,l]) =>
-      `<div class="m ${m===10?'sla':''} ${m===0||fired.has(m)?'done':''}" style="left:${pos(m)}"><i></i>${l}</div>`).join('')
-  }<div class="now" style="left:${pos(Math.min(day-day0,12))}"></div></div>`;
+  const f = d.file, st = S.st, fields = f.fields || {}, pol = d.policy || [];
+  const val = k => fields[k] ? fields[k].value : null;
+  const open = st.review.filter(r => r.app_id === f.app_id && r.status === 'open');
+  const flags = Object.entries(fields).filter(([, fld]) => fld.confidence < 0.95 || fld.conflicts_with);
+  const byRule = Object.fromEntries(pol.map(r => [r.rule, r]));
+
+  const day0 = f.chase_day0, fired = new Set(d.timers.filter(t => t.status === 'done').map(t => t.due_day - (day0 ?? 0)));
+  const pos = n => `${(Math.min(Math.max(n, 0), 10) / 10) * 100}%`;
+  const elapsed = day0 == null ? 0 : Math.min(Math.max(st.day - day0, 0), 10);
+  const tl = day0 == null ? '' : `<div class="timeline">
+    <div class="now-pill" style="left:${pos(elapsed)}">Day ${elapsed}</div>
+    <div class="now-stem" style="left:${pos(elapsed)}"></div>
+    <div class="barline"></div><div class="barfill" style="width:${pos(elapsed)}"></div>
+    ${[[0, 'Day 0'], [3, 'Day 3'], [7, 'Day 7'], [10, 'Day 10 SLA']].map(([m, l]) =>
+      `<div class="m ${m === 10 ? 'sla' : ''} ${m === 0 || fired.has(m) ? 'done' : ''}" style="left:${pos(m)}"><i></i>${l}</div>`).join('')}
+  </div>`;
+
+  const issueCount = pol.filter(r => r.status === 'fail' || r.status === 'conflict').length;
+  const clearedException = f.state === 'underwriting_ready' && issueCount > 0;
+  const polBadge = pol.length ? (clearedException ? 'exception cleared' : (issueCount ? `${issueCount} issue${issueCount > 1 ? 's' : ''}` : 'all pass')) : '0';
+
+  const primaryClear = !flags.length && !f.missing.length;
+  const actionBtns = `<div class="toolbar">
+    ${flags.length ? `<button class="primary" onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'correct_fields'})">Confirm flagged fields</button>` : ''}
+    ${f.missing.length ? `<button class="${!flags.length ? 'primary' : ''}" onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'request_docs'})">Request documents</button>` : ''}
+    <button class="${primaryClear ? 'primary' : ''}" onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'clear'})">Clear exception</button>
+    <button class="danger" onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'withdraw'})">Withdraw</button>
+  </div>`;
+
+  const missingChecklist = f.missing.length ? `<div class="check-list">${
+    f.missing.map(m => `<label class="check-item"><input type="checkbox" class="cd" value="${m}" checked><span>${esc(st.labels[m] || DOC_LABELS[m] || m)}</span></label>`).join('')
+  }</div><button class="primary" onclick="act('/api/customer_docs',{app_id:'${f.app_id}',doc_types:[...document.querySelectorAll('.cd:checked')].map(c=>c.value)})">Send selected</button>` : '';
+
+  let banner = '';
+  if (f.state === 'human_review') {
+    const body = open.length ? open.map(r => `
+      <div class="banner-head"><span class="banner-title">Needs analyst review</span><div class="toolbar">${(r.reason_codes || []).map(c => badge(c, REASON_LABELS[c] || c)).join('')}</div></div>
+      <div class="review-summary">${esc(r.summary)}</div>
+      ${actionBtns}
+      ${(r.citations || []).length ? `<details class="step-io" style="margin-top:10px"><summary>Citations (${r.citations.length})</summary>
+        <ul class="cite-list" style="margin-top:6px;margin-bottom:0">${r.citations.map(renderCitation).join('')}</ul></details>` : ''}`).join('')
+      : `<div class="banner-head"><span class="banner-title">Needs analyst review</span>${badge('human_review', 'Escalated')}</div>
+         <div class="review-summary">Escalated by harness guardrail.</div>${actionBtns}`;
+    banner = `<div class="banner review">${body}</div>`;
+  } else if (f.state === 'customer_chase') {
+    banner = `<div class="banner chase">
+      <div class="banner-head"><span class="banner-title">Waiting on customer documents</span>${badge('customer_chase', `${f.missing.length} missing`)}</div>
+      ${tl}${missingChecklist}</div>`;
+  } else if (f.state === 'underwriting_ready') {
+    banner = `<div class="banner ready"><div><span class="banner-title">Ready for underwriting</span>${clearedException ? ' <span class="sub">· Sign-off recorded</span>' : ''}</div>${badge('underwriting_ready', 'Underwriting Ready')}</div>`;
+  } else if (f.state === 'withdrawn') {
+    banner = `<div class="banner withdrawn"><span class="banner-title">Withdrawn</span></div>`;
+  }
+
+  const dscr = byRule['P-03'] && byRule['P-03'].inputs ? byRule['P-03'].inputs.dscr : null;
+  const dscrCls = byRule['P-07'] && byRule['P-07'].status === 'conflict' ? 'warn' : (byRule['P-03'] && byRule['P-03'].status === 'fail' ? 'bad' : (dscr != null ? 'good' : ''));
+  const dscrSub = byRule['P-07'] && byRule['P-07'].status === 'conflict' ? '1.15–1.25x exception' : (byRule['P-03'] && byRule['P-03'].status === 'fail' ? 'Below 1.25x' : '');
+  const rev = val('annual_revenue') ?? val('revenue_ttm'), noi = val('net_operating_income');
+  const revFlag = flags.some(([k]) => k === 'annual_revenue' || k === 'revenue_ttm');
+  const fico = val('guarantor_fico'), ltv = val('collateral_ltv');
+  const metaParts = [val('entity_type'), val('industry_naics') ? `NAICS ${val('industry_naics')}` : null,
+    val('years_in_business') != null ? `${val('years_in_business')} yrs` : null].filter(Boolean);
 
   $('work-detail').innerHTML =
-    sec('review', 'review', f.app_id,
-      `<div class="toolbar">${badge(f.state)} <span class="sub">${esc(f.scenario||'—')}</span>
-        <button onclick="act('/api/advance',{days:1})">Advance 1 day</button>
-        <button onclick="act('/api/advance',{})">Jump to next marker</button></div>${tl}`) +
-    sec('documents', 'documents', 'Documents',
-      `<table><tr><th>ID</th><th>File</th><th>Type</th><th>Status</th></tr>${
-        d.documents.map(x => `<tr><td>${x.doc_id}</td><td>${esc(x.filename)}</td><td>${esc(x.doc_type||'—')}</td><td>${badge(x.status)}</td></tr>`).join('')
-      }</table>`) +
-    sec('flags', 'flags', 'Flagged fields',
-      flags.length ? `<table><tr><th>Field</th><th>Value</th><th>Conf</th><th>Source</th></tr>${
-        flags.map(([k,f]) => `<tr><td>${esc(k)}</td><td>${esc(f.value)}</td><td>${badge(f.confidence)}${f.conflicts_with?' '+badge('conflict'):''}</td>
-          <td class="sub">${f.source.document_id} p${f.source.page}</td></tr>`).join('')
-      }</table>` : '<div class="empty">—</div>') +
-    sec('missing', 'missing', 'Missing documents',
-      f.missing.length ? `<ul>${f.missing.map(m => `<li>${esc(st.labels[m]||m)}</li>`).join('')}</ul>
-        ${f.missing.map(m => `<label><input type="checkbox" class="cd" value="${m}" checked> ${esc(st.labels[m]||m)}</label><br>`).join('')}
-        <button class="primary" onclick="act('/api/customer_docs',{app_id:'${f.app_id}',doc_types:[...document.querySelectorAll('.cd:checked')].map(c=>c.value)})">Send selected</button>`
-        : '<div class="empty">—</div>') +
-    sec('chase', 'chase', 'Chase messages',
-      d.messages.length ? d.messages.slice().reverse().map(m =>
-        `<div class="sub">${m.kind} · Day ${m.day} · ${badge(m.compliance.passed?'pass':'fail')} ${m.sent?'':badge('held')}</div><pre>${esc(m.body)}</pre>`
-      ).join('') : '<div class="empty">—</div>') +
-    sec('analyst', 'analyst', 'Analyst actions',
-      open.length ? open.map(r => `<div>
-        <div class="toolbar">${r.reason_codes.map(c=>badge(c)).join(' ')}</div>
-        <div>${esc(r.summary)}</div>
-        <ul>${r.citations.map(c => `<li>${c.rule?`<b>${c.rule}</b> ${esc(c.detail)}`:`<b>${c.field}</b> ${esc(c.detail)} · ${c.source.document_id} p${c.source.page}`}</li>`).join('')}</ul>
-        <div class="toolbar">
-          <button onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'correct_fields'})">Confirm flagged fields</button>
-          <button onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'clear'})">Clear exception</button>
-          <button onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'request_docs'})">Request documents</button>
-          <button class="danger" onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'withdraw'})">Withdraw</button>
-        </div></div>`).join('')
-        : (f.state==='human_review' ? `<div class="toolbar">
-             <button onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'correct_fields'})">Confirm flagged fields</button>
-             <button onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'clear'})">Clear exception</button>
-             <button onclick="act('/api/analyst',{app_id:'${f.app_id}',action:'request_docs'})">Request documents</button>
-           </div>` : '<div class="empty">—</div>'));
+    `<div class="case-head">
+      <div class="hero-top">
+        <div class="hero-left">
+          <div class="case-title-row"><h2 class="case-name">${esc(val('business_name') || f.app_id)}</h2>${badge(f.state, STATE_LABELS[f.state] || f.state)}</div>
+          <div class="case-meta"><span class="mono">${f.app_id}</span>${metaParts.length ? `<span>· ${esc(metaParts.join(' · '))}</span>` : ''}</div>
+        </div>
+        <div class="toolbar"><button onclick="showTab('obs')">Trace →</button></div>
+      </div>
+    </div>` +
+    banner +
+    `<div class="snap-grid">
+      <div class="snap"><div class="l">Loan</div><div class="v">${fullUsd(val('requested_amount'))}</div>${val('term_years') ? `<div class="s">${val('term_years')} yr</div>` : ''}</div>
+      <div class="snap ${dscrCls}"><div class="l">DSCR</div><div class="v">${dscr != null ? `${dscr}x` : '—'}</div>${dscrSub ? `<div class="s">${dscrSub}</div>` : ''}</div>
+      <div class="snap ${revFlag ? 'warn' : ''}"><div class="l">Revenue / NOI</div><div class="v">${compactUsd(rev)} / ${compactUsd(noi)}</div>${revFlag ? '<div class="s">Flagged</div>' : ''}</div>
+      <div class="snap ${fico != null ? (fico >= 680 ? 'good' : 'bad') : ''}"><div class="l">FICO</div><div class="v">${fico ?? '—'}</div>${fico != null && fico < 680 ? '<div class="s">Below 680</div>' : ''}</div>
+      <div class="snap"><div class="l">LTV</div><div class="v">${ltv != null ? `${Math.round(ltv * 100)}%` : '—'}</div></div>
+    </div>` +
+    sec('policy', 'Policy', pol.length ? `<table><thead><tr><th>Rule</th><th>Requirement</th><th>Observed</th><th>Status</th></tr></thead><tbody>${
+      pol.map(r => {
+        const stCell = clearedException && (r.status === 'fail' || r.status === 'conflict')
+          ? badge('approved', 'cleared') : badge(r.status);
+        return `<tr><td class="mono">${r.rule}</td><td>${esc(r.desc)}</td><td class="sub">${esc(policyInputs(r))}</td><td>${stCell}</td></tr>`;
+      }).join('')
+    }</tbody></table>` : '<div class="empty">Pending</div>', polBadge) +
+    (flags.length ? sec('flags', 'Flagged fields', `<table><thead><tr><th>Field</th><th>Value</th><th>Confidence</th><th>Source</th></tr></thead><tbody>${
+      flags.map(([k, fld]) => `<tr><td class="mono">${esc(k)}</td><td>${esc(fld.value)}</td><td>${badge(fld.confidence)}${fld.conflicts_with ? ' ' + badge('conflict') : ''}</td>
+        <td class="sub mono">${fld.source ? `${esc(fld.source.document_id)} p.${esc(fld.source.page)}` : '—'}</td></tr>`).join('')
+    }</tbody></table>`, flags.length) : '') +
+    sec('documents', 'Documents', (d.documents.length ? `<table><thead><tr><th>ID</th><th>File</th><th>Type</th><th>Status</th></tr></thead><tbody>${
+      d.documents.map(x => `<tr><td class="mono">${x.doc_id}</td><td>${esc(x.filename)}</td><td>${esc(DOC_LABELS[x.doc_type] || x.doc_type || '—')}</td><td>${badge(x.status)}</td></tr>`).join('')
+    }</tbody></table>` : '<div class="empty">No documents.</div>') +
+      (f.missing.length && f.state !== 'customer_chase' ? `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)"><div class="sub"><b>Missing documents</b></div>${missingChecklist}</div>` : ''), d.documents.length) +
+    (d.messages.length ? sec('chase', 'Communications', d.messages.slice().reverse().map(m =>
+      `<div class="msg-card"><div class="msg-head"><span class="sub"><b>${esc(m.kind)}</b> · Day ${m.day}</span>
+        <span class="toolbar">${badge(m.compliance.passed ? 'pass' : 'fail')}${m.sent ? '' : badge('held')}</span></div>
+        <div class="msg-body">${esc(m.body)}</div></div>`).join(''), d.messages.length) : '');
 }
 
+const fmtDur = ms => ms == null ? '—' : ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)} ms`;
+
 function renderObs(spans) {
-  $('run-steps').innerHTML = spans.map(s => {
+  $('steps-count').textContent = $('spans-count').textContent = spans.length;
+  $('attrs').className = 'empty';
+  $('attrs').textContent = 'Select a span to inspect';
+  $('run-steps').innerHTML = spans.length ? `<div class="steps-flow">${spans.map(s => {
     const a = s.attrs;
     switch (s.name) {
-      case 'orchestrator.run': return `<div class="step skill"><span class="k">Event</span> ${a.event_type} · ${a.run_id} · ${badge(a.outcome)} · ${a.steps} steps → ${badge(a.final_state)}</div>`;
-      case 'skill.load': return `<div class="step skill"><span class="k">Skill</span> <b>${a.skill}</b> · <code>${a.tool}</code> <span class="sub">${esc(a.config_key)}</span></div>`;
-      case 'model.step': return `<div class="step model"><span class="k">Step ${a.step} · ${a.skill}</span> <span class="sub">${esc(a.model)} · ${esc(a.source)} · ${a.latency_ms??'—'} ms</span><br>
-        <span class="k">observation</span> ${esc(a.observation)}<br><span class="k">conclusion</span> ${esc(a.conclusion)}<br>
-        <span class="k">next</span> <code>${esc(typeof a.next_tool_call==='object'?a.next_tool_call.name:a.next_tool_call)}</code>${a.proposed_state?' · proposes '+badge(a.proposed_state):''}</div>`;
-      case 'tool.call': return `<div class="step tool"><span class="k">Tool</span> <code>${a.tool_name}</code> ${badge(a.outcome)} <span class="sub">${a.latency_ms??'—'} ms · ${esc(a.guardrail_result)}</span>${toolResult(a)}</div>`;
-      case 'policy.check': return `<div class="step guard"><span class="k">Policy</span><table>${a.results.map(r=>`<tr><td>${r.rule}</td><td>${esc(r.desc)}</td><td>${badge(r.status)}</td></tr>`).join('')}</table></div>`;
-      case 'routing.guard': return `<div class="step guard"><span class="k">Routing guard</span> proposed ${badge(a.proposed_state)} · required ${badge(a.required_state)} · ${badge(a.verdict)}</div>`;
-      case 'state.commit': return `<div class="step commit"><span class="k">Commit</span> ${badge(a.from_state)} → ${badge(a.to_state)} · LOS v${a.los_version} <span class="sub">${esc(a.reason)}</span></div>`;
+      case 'orchestrator.run': return `<div class="step"><div class="step-head"><span class="step-title">${esc(a.event_type)}</span>${badge(a.outcome)}${badge(a.final_state)}<span class="step-meta mono">${esc(a.run_id)} · ${a.steps} steps</span></div></div>`;
+      case 'skill.load': return `<div class="step"><div class="step-head"><span class="step-title">Skill · ${esc(a.skill)}</span><code>${esc(a.tool)}</code></div></div>`;
+      case 'model.step': {
+        const fmt = v => typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+        const io = (a.system_prompt || a.user_prompt || a.raw_response) ? `<details class="step-io"><summary>Prompt &amp; response</summary>
+          ${a.system_prompt ? `<details class="step-io" open><summary>System prompt</summary><pre>${esc(fmt(a.system_prompt))}</pre></details>` : ''}
+          ${a.user_prompt ? `<details class="step-io"><summary>User context</summary><pre>${esc(fmt(a.user_prompt))}</pre></details>` : ''}
+          ${a.raw_response ? `<details class="step-io" open><summary>Model response</summary><pre>${esc(fmt(a.raw_response))}</pre></details>` : ''}
+        </details>` : '';
+        const who = a.source === 'live' ? a.model : (a.source || a.model);
+        return `<div class="step model"><div class="step-head"><span class="step-title">Step ${a.step} · ${esc(a.skill)}</span>${a.proposed_state ? badge(a.proposed_state) : ''}<span class="step-meta">${esc(who)} · ${fmtDur(a.latency_ms)}</span></div>
+          <div class="kv-grid"><span class="k">Observation</span><span>${esc(a.observation)}</span><span class="k">Conclusion</span><span>${esc(a.conclusion)}</span><span class="k">Next</span><span><code>${esc(typeof a.next_tool_call === 'object' ? a.next_tool_call.name : a.next_tool_call)}</code></span></div>${io}</div>`;
+      }
+      case 'tool.call': return `<div class="step tool"><div class="step-head"><span class="step-title"><code>${esc(a.tool_name)}</code></span>${badge(a.outcome)}<span class="step-meta">${fmtDur(a.latency_ms)}${a.outcome !== 'ok' ? ` · ${esc(a.guardrail_result)}` : ''}</span></div>${a.result ? `<details class="step-io"><summary>Output</summary>${toolResult(a)}</details>` : ''}</div>`;
+      case 'policy.check': return `<div class="step guard"><div class="step-head"><span class="step-title">Policy check</span></div><details class="step-io"><summary>Rules (${a.results.length})</summary><table><thead><tr><th>Rule</th><th>Description</th><th>Status</th></tr></thead><tbody>${a.results.map(r => `<tr><td class="mono">${r.rule}</td><td>${esc(r.desc)}</td><td>${badge(r.status)}</td></tr>`).join('')}</tbody></table></details></div>`;
+      case 'routing.guard': return `<div class="step guard"><div class="step-head"><span class="step-title">Routing guard</span><span>proposed ${badge(a.proposed_state)}</span><span>required ${badge(a.required_state)}</span>${badge(a.verdict)}</div></div>`;
+      case 'state.commit': return `<div class="step commit"><div class="step-head"><span class="step-title">Commit</span>${badge(a.from_state)} → ${badge(a.to_state)}<span class="step-meta">LOS v${a.los_version} · ${esc(a.reason)}</span></div></div>`;
       default: return '';
     }
-  }).join('') || '<div class="empty">—</div>';
+  }).join('')}</div>` : '<div class="empty">—</div>';
   renderTrace(spans);
 }
 
 function toolResult(a) {
   const r = a.result; if (!r) return '';
-  if (r.fields) return '<table>'+Object.entries(r.fields).map(([k,f])=>
-    `<tr><td>${k}</td><td>${esc(f.value)}</td><td>${f.confidence<0.95?badge(f.confidence):f.confidence}</td></tr>`).join('')+'</table>';
-  return `<pre>${esc(JSON.stringify(r,null,1))}</pre>`;
+  if (r.fields) return '<table><tbody>' + Object.entries(r.fields).map(([k, f]) =>
+    `<tr><td class="mono">${esc(k)}</td><td>${esc(f.value)}</td><td>${f.confidence < 0.95 ? badge(f.confidence) : f.confidence}</td></tr>`).join('') + '</tbody></table>';
+  return `<pre>${esc(JSON.stringify(r, null, 2))}</pre>`;
 }
 
 function renderTrace(spans) {
   if (!spans.length) { $('wf').innerHTML = '<div class="empty">—</div>'; return; }
-  const t0 = Math.min(...spans.map(s=>s.start_ns)), t1 = Math.max(...spans.map(s=>s.end_ns)), tot = Math.max(t1-t0,1);
-  const depth = {}; spans.forEach(s => depth[s.span_id] = s.parent_id in depth ? depth[s.parent_id]+1 : 0);
-  S.spans = spans;
-  $('wf').className = '';
-  $('wf').innerHTML = '<div class="wf">'+spans.map((s,i) => {
-    const a=s.attrs, label=a.skill||a.tool_name||a.to_state||a.event_type||'';
-    return `<div style="padding-left:${depth[s.span_id]*12}px" onclick="showSpan(${i})">${s.name} <span class="sub">${esc(label)}</span></div>
-      <div class="b" onclick="showSpan(${i})"><span style="left:${(s.start_ns-t0)/tot*100}%;width:${(s.end_ns-s.start_ns)/tot*100}%"></span></div>`;
-  }).join('')+'</div>';
+  const t0 = Math.min(...spans.map(s => s.start_ns)), tot = Math.max(Math.max(...spans.map(s => s.end_ns)) - t0, 1);
+  const depth = {}; spans.forEach(s => depth[s.span_id] = s.parent_id in depth ? depth[s.parent_id] + 1 : 0);
+  S.spans = spans; $('wf').className = '';
+  $('wf').innerHTML = '<div class="wf-list">' + spans.map((s, i) => {
+    const a = s.attrs, label = a.skill || a.tool_name || a.to_state || a.event_type || '';
+    return `<div class="wf-row" data-idx="${i}" onclick="showSpan(${i})">
+      <div class="wf-name" style="padding-left:${depth[s.span_id] * 14}px">${esc(s.name)} <span class="sub">${esc(label)}</span></div>
+      <div class="wf-track"><span style="left:${(s.start_ns - t0) / tot * 100}%;width:${Math.max((s.end_ns - s.start_ns) / tot * 100, .8)}%"></span></div>
+      <div class="wf-dur">${fmtDur((s.end_ns - s.start_ns) / 1e6)}</div></div>`;
+  }).join('') + '</div>';
 }
 
 function showSpan(i) {
   const s = S.spans[i];
+  document.querySelectorAll('.wf-row').forEach(el => el.classList.toggle('sel', Number(el.dataset.idx) === i));
   $('attrs').className = '';
-  $('attrs').textContent = `${s.name}  ${((s.end_ns-s.start_ns)/1e6).toFixed(2)} ms\n` + JSON.stringify(s.attrs, null, 2);
+  $('attrs').textContent = `${s.name} (${((s.end_ns - s.start_ns) / 1e6).toFixed(2)} ms)\n` + JSON.stringify(s.attrs, null, 2);
 }
 
 function bars(obj) {
-  const max = Math.max(1, ...Object.values(obj||{x:0}));
-  return Object.entries(obj||{}).map(([k,v]) =>
-    `<div class="bar-row"><span>${esc(k)}</span><div class="bar"><i style="width:${v/max*100}%"></i></div><span>${v}</span></div>`).join('')
-    || '<div class="empty">—</div>';
+  const entries = Object.entries(obj || {});
+  if (!entries.length) return '<div class="empty">No data yet.</div>';
+  const max = Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
+  return entries.map(([k, v]) => `<div class="bar-row"><span>${esc(k)}</span><div class="bar"><i style="width:${(Number(v) || 0) / max * 100}%"></i></div><span>${v}</span></div>`).join('');
 }
 
 function renderDash(d) {
-  const ml = d.model_latency || {};
-  const cost = d.cost || {};
-  const tok = d.tokens || {};
-  const models = d.models || {};
-  const modelChips = Object.keys(models).length
-    ? Object.entries(models).map(([m, n]) =>
-        `<span class="model-chip">${esc(m)} <span class="src">×${n}</span></span>`).join('')
-    : '';
+  const ml = d.model_latency || {}, cost = d.cost || {}, tok = d.tokens || {};
   $('dash').innerHTML =
-    `<div class="legend">${legendHtml(LEGEND.filter(([k]) => ['metrics','cost'].includes(k)))}</div>` +
-    sec('model-cost', 'cost', 'Model & cost',
-      `${modelChips ? `<div class="toolbar" style="margin-bottom:8px">${modelChips}</div>` : ''}
-       <div class="metrics">
-         <div class="metric cost-tile"><div class="n model-name">${esc(d.primary_model||'—')}</div><div class="l">Model</div></div>
-         <div class="metric cost-tile"><div class="n">${money(cost.est_total_usd)}</div><div class="l">Total cost</div></div>
-         <div class="metric cost-tile"><div class="n">${money(cost.avg_per_run_usd)}</div><div class="l">Cost / run</div></div>
-         <div class="metric cost-tile"><div class="n">${money(cost.avg_per_step_usd)}</div><div class="l">Cost / step</div></div>
-         <div class="metric cost-tile"><div class="n">${tok.total??0}</div><div class="l">Tokens</div></div>
-         <div class="metric cost-tile"><div class="n">${tok.avg_per_run??0}</div><div class="l">Tokens / run</div></div>
-       </div>`) +
-    sec('metrics', 'metrics', 'Metrics',
-      `<div class="metrics">
-        <div class="metric"><div class="n">${d.runs_completed}</div><div class="l">Runs</div></div>
-        <div class="metric"><div class="n">${d.avg_tool_calls_per_run}</div><div class="l">Tools / run</div></div>
-        <div class="metric"><div class="n">${d.avg_model_steps_per_run}</div><div class="l">Steps / run</div></div>
-        <div class="metric"><div class="n">${ml.avg_ms??'—'}</div><div class="l">Avg latency ms</div></div>
-        <div class="metric"><div class="n">${ml.max_ms??'—'}</div><div class="l">Max latency ms</div></div>
-        <div class="metric"><div class="n">${ml.n||0}</div><div class="l">Model steps</div></div>
-      </div>`) +
-    sec('state-dist', 'metrics', 'States', bars(d.state_distribution)) +
-    sec('scenarios', 'metrics', 'Scenarios', bars(d.scenario_distribution)) +
-    sec('skills', 'trace', 'Skills', bars(d.skills_used)) +
-    sec('skill-lat', 'trace', 'Skill latency ms', bars(d.skill_latency_avg_ms)) +
-    sec('outcomes', 'metrics', 'Outcomes', bars(d.outcomes)) +
-    sec('recent', 'cost', 'Recent runs',
-      d.recent_runs.length ? d.recent_runs.map(r =>
-        `<div class="run-row" onclick="S.app='${r.app_id}';S.run='${r.run_id}';refresh()">
-          <div><div class="id">${r.app_id}</div>
-            <div class="sub">${esc(r.event_type)} · ${r.model_steps||r.steps||'?'} · ${esc(r.model||'—')} · ${money(r.est_cost_usd)}</div></div>
-          <div>${badge(r.final_state||'?')} ${badge(r.outcome||'?')} ${r.source?badge(r.source):''}</div></div>`).join('')
-        : '<div class="empty">—</div>');
+    sec('model-cost', 'Cost', `<div class="kpi-grid">
+      <div class="kpi gold"><div class="n model-name">${esc(d.primary_model || '—')}</div><div class="l">Model</div></div>
+      <div class="kpi gold"><div class="n">${money(cost.est_total_usd)}</div><div class="l">Total cost</div></div>
+      <div class="kpi gold"><div class="n">${money(cost.avg_per_run_usd)}</div><div class="l">Cost / run</div></div>
+      <div class="kpi gold"><div class="n">${(tok.total ?? 0).toLocaleString()}</div><div class="l">Tokens</div></div></div>`) +
+    sec('metrics', 'Throughput', `<div class="kpi-grid">
+      <div class="kpi"><div class="n">${d.runs_completed}</div><div class="l">Runs</div></div>
+      <div class="kpi"><div class="n">${d.avg_tool_calls_per_run}</div><div class="l">Tools / run</div></div>
+      <div class="kpi"><div class="n">${d.avg_model_steps_per_run}</div><div class="l">Steps / run</div></div>
+      <div class="kpi"><div class="n">${fmtDur(ml.avg_ms)}</div><div class="l">Avg latency</div></div></div>`) +
+    `<div class="dash-cols">${sec('state-dist', 'States', bars(d.state_distribution))}${sec('scenarios', 'Scenarios', bars(d.scenario_distribution))}
+      ${sec('skills', 'Skills', bars(d.skills_used))}${sec('skill-lat', 'Skill latency (ms)', bars(d.skill_latency_avg_ms))}</div>` +
+    sec('outcomes', 'Outcomes', bars(d.outcomes)) +
+    sec('recent', 'Recent runs', d.recent_runs.length ? d.recent_runs.map(r => {
+      const n = r.model_steps ?? r.steps ?? 0;
+      const stepTxt = n === 0 ? 'direct' : `${n} step${n === 1 ? '' : 's'}`;
+      return `<div class="run-row" onclick="S.app='${r.app_id}';S.run='${r.run_id}';showTab('obs');refresh()">
+        <div><div class="id">${r.app_id}</div><div class="sub">${esc(r.event_type)} · ${stepTxt} · ${money(r.est_cost_usd)}</div></div>
+        <div class="toolbar">${badge(r.final_state || '?')} ${badge(r.outcome || '?')}${r.source && r.source !== 'live' ? ' ' + badge(r.source) : ''}</div></div>`;
+    }).join('') : '<div class="empty">No runs yet.</div>', d.recent_runs.length);
+}
+
+async function saveCfg(body) {
+  S.cfg = await post('/api/settings', body);
+  renderSettings();
+}
+
+function renderSettings() {
+  const cfg = S.cfg; if (!cfg) return;
+  const groups = {};
+  cfg.files.forEach(f => (groups[f.group] = groups[f.group] || []).push(f));
+  const row = (id, title, sub, ov = false) => `<div class="file-row ${S.cfgSel === id ? 'sel' : ''}" onclick="S.cfgSel='${id}';renderSettings()">
+    <div class="file-row-top"><span class="biz mono">${esc(title)}</span>${ov ? badge('customer_chase', 'edited') : ''}</div>
+    ${sub ? `<div class="sub mono">${esc(sub)}</div>` : ''}</div>`;
+  const tree = Object.entries(groups).map(([g, list]) => `<details open><summary class="dir-group" style="cursor:pointer;list-style:none">${esc(g)}</summary>` +
+    list.map(f => row(f.id, f.name, f.tool || '', f.overridden)).join('') + `</details>`).join('') +
+    `<details open><summary class="dir-group" style="cursor:pointer;list-style:none">tools/</summary>` + row('__tools__', `All tools (${cfg.tools.length})`, '') + `</details>`;
+
+  const runtimeBar = `<div class="obs-bar">
+    <div class="toolbar">
+      <nav class="tabs" role="group">
+        <button class="tab ${!cfg.force_mock ? 'active' : ''}" ${cfg.has_api_key ? '' : 'disabled title="No ANTHROPIC_API_KEY"'} onclick="saveCfg({force_mock:false})">Live</button>
+        <button class="tab ${cfg.force_mock ? 'active' : ''}" onclick="saveCfg({force_mock:true})">Mock</button>
+      </nav>
+      ${badge(cfg.override_count ? 'customer_chase' : 'extracted', cfg.override_count ? `${cfg.override_count} edited` : 'Base')}
+    </div>
+    <button class="ghost" ${cfg.override_count ? '' : 'disabled'} onclick="saveCfg({reset:true})">Reset overrides</button>
+  </div>`;
+
+  const editorBox = item => `
+    <textarea class="prompt-ed" id="cfg-editor">${esc(item.content)}</textarea>
+    <div class="toolbar" style="margin-top:10px">
+      <button class="primary" onclick="saveCfg({prompt_id:'${item.id}',content:$('cfg-editor').value})">Apply</button>
+      ${item.overridden ? `<button class="ghost" onclick="saveCfg({prompt_id:'${item.id}',content:null})">Revert</button>` : ''}
+      ${cfg.force_mock ? '<span class="sub">Mock active</span>' : ''}
+    </div>`;
+
+  let detail = '';
+  if (S.cfgSel === '__tools__') {
+    detail = `<div class="case-head"><div class="case-title-row"><h2 class="case-name">Tools</h2>${badge('live', `${cfg.tools.length} model tools`)}</div></div>` +
+      cfg.tools.map(t => sec('tool-' + t.name, t.name,
+        `<div class="toolbar" style="margin-bottom:8px">${t.skills.map(s => badge('MISSING_DOCS', s)).join('')}<span class="sub">${esc(t.description)}</span></div>
+        <pre>${esc(JSON.stringify(t.input_schema, null, 2))}</pre>`)).join('') +
+      sec('harness-owned', 'Harness-owned', cfg.harness_owned.map(h =>
+        `<div class="msg-card"><div class="mono" style="font-weight:600">${esc(h.name)}</div><div class="sub">${esc(h.desc)}</div></div>`).join(''), cfg.harness_owned.length);
+  } else {
+    const item = cfg.files.find(f => f.id === S.cfgSel) || cfg.files[0];
+    if (item.kind === 'skill') {
+      const tool = cfg.tools.find(t => t.name === item.tool);
+      detail = `<div class="case-head"><div class="case-title-row"><h2 class="case-name mono">${esc(item.id)}</h2>${badge('extracted', item.tool)}${item.overridden ? badge('customer_chase', 'edited') : ''}</div>
+        <div class="case-meta">${item.events.map(e => badge('MISSING_DOCS', e)).join('')}</div></div>` +
+        sec('cfg-prompt', 'Prompt', editorBox(item)) +
+        (tool ? sec('cfg-tool', `Tool · ${tool.name}`, `<div class="sub" style="margin-bottom:6px">${esc(tool.description)}</div><pre>${esc(JSON.stringify(tool.input_schema, null, 2))}</pre>`) : '');
+    } else {
+      detail = `<div class="case-head"><div class="case-title-row"><h2 class="case-name mono">${esc(item.id)}</h2>${badge('MISSING_DOCS', item.kind)}${item.overridden ? badge('customer_chase', 'edited') : ''}</div></div>` +
+        sec('cfg-content', item.editable ? 'Prompt' : 'Config', item.editable ? editorBox(item) : `<pre>${esc(item.content)}</pre>`);
+    }
+  }
+  $('settings').innerHTML = runtimeBar + `<div class="split">
+    <aside class="rail"><div class="rail-head"><div class="rail-title"><span>Files</span>${badge(cfg.force_mock ? 'customer_chase' : 'live', cfg.model)}</div></div>
+      <div class="rail-list">${tree}</div></aside>
+    <div>${detail}</div></div>`;
 }
 
 $('runs').onchange = e => { S.run = e.target.value; refresh(); };
 async function upload(files) {
-  const enc = f => new Promise(res => { const r=new FileReader(); r.onload=()=>res({name:f.name,data:r.result.split(',')[1]}); r.readAsDataURL(f); });
-  act('/api/upload', { app_id:$('target').value, files: await Promise.all([...files].map(enc)) });
+  const list = [...files], target = $('target').value;
+  const enc = f => new Promise(res => { const r = new FileReader(); r.onload = () => res({ name: f.name, data: r.result.split(',')[1] }); r.readAsDataURL(f); });
+  await act('/api/upload', { app_id: target, files: await Promise.all(list.map(enc)) });
+  $('upload-note').textContent = `Uploaded ${list.map(f => f.name).join(', ')} → ${target || S.app}`;
 }
 const drop = $('drop');
 drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files); };
-$('pick').onchange = e => upload(e.target.files);
+$('pick').onchange = e => { if (e.target.files.length) upload(e.target.files); e.target.value = ''; };
 refresh();
 </script>
 </body>

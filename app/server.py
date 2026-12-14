@@ -4,21 +4,32 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from app import db, fixtures, harness
+from app import db, fixtures, harness, mock_model, policy
 
 conn = db.connect()
 UI = db.ROOT / "ui" / "index.html"
 
 
 def j(v):
-    return json.loads(v) if isinstance(v, str) and v[:1] in "[{" else v
+    if isinstance(v, str) and v[:1] in "[{":
+        try:
+            return json.loads(v)
+        except Exception:
+            pass
+    return v
 
 
 def state(_):
-    files = db.rows(conn, "SELECT app_id, scenario, state, missing, chase_day0, created_day FROM loan_files ORDER BY app_id DESC")
+    rows = db.rows(conn, "SELECT app_id, scenario, state, fields, missing, chase_day0, created_day FROM loan_files ORDER BY app_id DESC")
+    files = []
+    for f in rows:
+        flds = j(f.pop("fields")) or {}
+        files.append({**f, "missing": j(f["missing"]),
+                      "business_name": policy.val(flds, "business_name"),
+                      "requested_amount": policy.val(flds, "requested_amount")})
     return {"day": db.today(conn), "scenarios": {k: v["label"] for k, v in fixtures.SCENARIOS.items()},
             "labels": fixtures.LABELS, "config": harness.CONFIG,
-            "files": [{**f, "missing": j(f["missing"])} for f in files],
+            "files": files,
             "queue": db.rows(conn, "SELECT * FROM work_queue ORDER BY id DESC LIMIT 40"),
             "review": [{**r, "reason_codes": j(r["reason_codes"]), "citations": j(r["citations"])}
                        for r in db.rows(conn, "SELECT * FROM review_queue ORDER BY id DESC")]}
@@ -27,10 +38,14 @@ def state(_):
 def file(q):
     a = q["app_id"][0]
     f = db.rows(conn, "SELECT * FROM loan_files WHERE app_id=?", a)[0]
+    docs = db.rows(conn, "SELECT * FROM documents WHERE app_id=? ORDER BY doc_id", a)
+    fields = j(f["fields"]) or {}
+    doc_types = {d["doc_type"] for d in docs if d["status"] == "extracted"}
     runs = db.rows(conn, "SELECT run_id, attrs, start_ns FROM spans WHERE app_id=? AND name='orchestrator.run' "
                          "ORDER BY start_ns", a)
-    return {"file": {**f, "fields": j(f["fields"]), "missing": j(f["missing"])},
-            "documents": db.rows(conn, "SELECT * FROM documents WHERE app_id=? ORDER BY doc_id", a),
+    return {"file": {**f, "fields": fields, "missing": j(f["missing"])},
+            "policy": policy.check_policy(fields, doc_types),
+            "documents": docs,
             "transitions": db.rows(conn, "SELECT * FROM transitions WHERE app_id=? ORDER BY id", a),
             "messages": [{**m, "compliance": j(m["compliance"])}
                          for m in db.rows(conn, "SELECT * FROM messages WHERE app_id=? ORDER BY id", a)],
@@ -151,7 +166,70 @@ def upload(b):
     return {"app_id": harness.ingest(conn, files, b.get("app_id") or None)}
 
 
-GET = {"/api/state": state, "/api/file": file, "/api/run": run, "/api/dashboard": dashboard}
+def _base_prompts():
+    base = {f"skills/{p.name}": p.read_text() for p in sorted((db.ROOT / "skills").glob("*.md"))}
+    base["prompts/step_format"] = mock_model.STEP_FORMAT.strip()
+    base["prompts/routing_proposal"] = mock_model.ROUTING_PROMPT
+    return base
+
+
+def settings(_):
+    mock_model._client_or_none()
+    has_key = bool(mock_model._load_env()[0])
+    ov = mock_model.PROMPT_OVERRIDES
+    files = []
+    for p in sorted((db.ROOT / "skills").glob("*.md")):
+        sk, pid = harness.SKILLS[p.stem], f"skills/{p.name}"
+        base = p.read_text()
+        files.append({
+            "id": pid, "group": "skills/", "name": p.name, "kind": "skill",
+            "tool": sk["tool"], "args": sk["args"], "editable": True,
+            "events": [k for k, v in harness.CONFIG.items() if p.stem in v],
+            "overridden": pid in ov, "content": ov.get(pid, base), "base_content": base,
+        })
+    sf_base, rp_base = mock_model.STEP_FORMAT.strip(), mock_model.ROUTING_PROMPT
+    files.extend([
+        {"id": "skills/config.json", "group": "skills/", "name": "config.json", "kind": "config", "editable": False,
+         "desc": "Harness event-to-skill routing map (model never selects skills)",
+         "overridden": False, "content": (db.ROOT / "skills" / "config.json").read_text()},
+        {"id": "prompts/step_format", "group": "prompts/", "name": "step_format", "kind": "prompt", "editable": True,
+         "desc": "Appended to every skill prompt in app/mock_model.py",
+         "overridden": "prompts/step_format" in ov, "content": ov.get("prompts/step_format", sf_base), "base_content": sf_base},
+        {"id": "prompts/routing_proposal", "group": "prompts/", "name": "routing_proposal", "kind": "prompt", "editable": True,
+         "desc": "Inline system prompt for post-policy state proposals in app/mock_model.py",
+         "overridden": "prompts/routing_proposal" in ov, "content": ov.get("prompts/routing_proposal", rp_base), "base_content": rp_base},
+    ])
+    tools = [{**t, "skills": [k for k, v in harness.SKILLS.items() if v["tool"] == t["name"]]}
+             for t in mock_model.TOOL_SCHEMAS.values()]
+    return {
+        "model": mock_model.MODEL, "force_mock": mock_model.FORCE_MOCK, "has_api_key": has_key,
+        "override_count": len(ov) + int(mock_model.FORCE_MOCK),
+        "files": files, "tools": tools,
+        "harness_owned": [
+            {"name": "policy.check_policy", "desc": "Deterministic rules P-01 to P-07 & DSCR math (app/policy.py)"},
+            {"name": "state.commit (LOS write)", "desc": "Inline versioned mock LOS record write on state transition (app/harness.py)"},
+        ],
+    }
+
+
+def update_settings(b):
+    if b.get("reset"):
+        mock_model.FORCE_MOCK = False
+        mock_model.PROMPT_OVERRIDES.clear()
+    else:
+        if "force_mock" in b:
+            mock_model.FORCE_MOCK = bool(b["force_mock"])
+        if "prompt_id" in b and "content" in b:
+            pid, base = b["prompt_id"], _base_prompts()
+            if pid in base:
+                if b["content"] is None or b["content"] == base[pid]:
+                    mock_model.PROMPT_OVERRIDES.pop(pid, None)
+                else:
+                    mock_model.PROMPT_OVERRIDES[pid] = b["content"]
+    return settings(None)
+
+
+GET = {"/api/state": state, "/api/file": file, "/api/run": run, "/api/dashboard": dashboard, "/api/settings": settings}
 POST = {
     "/api/upload": upload,
     "/api/preset": lambda b: {"app_id": harness.load_scenario(conn, b["scenario"])},
@@ -159,6 +237,7 @@ POST = {
     "/api/analyst": lambda b: harness.analyst(conn, b["app_id"], b["action"]),
     "/api/advance": lambda b: harness.advance(conn, b.get("days")),
     "/api/reset": lambda b: globals().update(conn=db.reset()),
+    "/api/settings": update_settings,
 }
 
 

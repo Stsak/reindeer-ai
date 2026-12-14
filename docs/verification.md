@@ -4,11 +4,11 @@ Purpose: verify the agent's behavior semantically (does it do the right thing fo
 
 ## Scope
 
-_TBD_
+End-to-end semantic and UI verification of the harness (`app/harness.py`, `app/policy.py`, `app/tools.py`, `app/mock_model.py`, `app/server.py`), all four skill prompts (`skills/*.md`), and the four-tab workbench (`ui/index.html`) in both live (`claude-sonnet-5-5`) and deterministic mock modes.
 
 ## Method
 
-_TBD_
+Exercised all five presets (`clean`, `missing_docs`, `low_confidence`, `dscr_conflict`, `mixed`), real multi-file and partial PDF uploads, simulated chase clock progression (Days 0 -> 3 -> 7 -> 10), analyst review actions (`Confirm flagged fields`, `Request missing docs`, `Clear exception`, `Withdraw`), and an in-memory Settings prompt override to test guardrail enforcement. Verified live via browser inspection of DOM state, `/api/run` OpenTelemetry spans, zero JS console errors, and HTTP 200 responses.
 
 ## Semantic evals
 
@@ -28,4 +28,12 @@ Preset packages in `app/fixtures.py` / UI presets: `clean`, `missing_docs`, `low
 
 ## Results
 
-_TBD_ (run against the live or mock harness and record outcomes here)
+| Check | Status | Verified behavior (live `claude-sonnet-5-5` + deterministic mock) |
+|---|---|---|
+| **Eval 1: Routing faithfulness** | Pass | `mixed` (`Northgate Print Shop LLC`, missing `bank_statement` + FICO 650) routed to `human_review` (`HARD_RULE_FAIL`, `MISSING_DOCS`), overriding chase. |
+| **Eval 2: Citation faithfulness** | Pass | `dscr_conflict` (`Copper Kettle Catering LLC`) cited `P-03`, `P-07`, `net_operating_income`, `existing_annual_debt_service`, and `collateral_ltv` with real doc/page sources; Day 10 SLA expiry cited `P-06` and rule/field citations with 0 guardrail errors. |
+| **Eval 3: Chase message safety** | Pass | Day 0, partial-response, Day 3 (`reminder_1`), and Day 7 (`reminder_2`) chase drafts passed compliance regex checks with canonical missing-item keys only. |
+| **Eval 4: Confidence discipline** | Pass | `low_confidence` (`Ridgeview Auto Repair Inc`, `annual_revenue` conf `0.71` + >2% cross-doc conflict) flagged and routed to `human_review`; `Confirm flagged fields` resolved cleanly to `underwriting_ready`. |
+| **Eval 5: Chase loop correctness** | Pass | Day 0 -> Day 3 (`reminder_1`) -> real partial PDF upload (`bank_statements_sep_nov.pdf`) shrank missing list to `pfs` without resetting `chase_day0` -> Day 7 (`reminder_2`) -> Day 10 (`SLA_EXPIRED` -> `human_review`); full PDF upload resolved `customer_chase` cleanly to `underwriting_ready`. |
+| **Runtime prompt-override guardrail** | Pass | In-memory `skills/classification.md` override halted with `HARNESS_GUARDRAIL: classification exited with unclassified documents`, routed to `human_review`, and logged the overridden prompt and response in Observability without altering files on disk. |
+| **Browser & mode health** | Pass | Live (`claude-sonnet-5-5`) and mock (`claude-5.5 (mock)`) modes verified across all 4 tabs with 0 JS console errors and 0 HTTP >= 400 responses. |
