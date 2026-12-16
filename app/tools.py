@@ -1,7 +1,7 @@
 import json
 import re
 
-from app import db, fixtures
+from app import db, fixtures, mock_model
 
 BANNED = re.compile(r"approv|declin|denied|guarantee|decision|pre-?qualif|interest rate|likely to fund", re.I)
 KINDS = {0: "request", 3: "reminder_1", 7: "reminder_2"}
@@ -13,12 +13,18 @@ class GuardrailError(Exception):
 
 def classify_document(ctx, document_id):
     doc = ctx.doc(document_id)
-    t = fixtures.classify(doc["filename"])
-    conf = 0.97 if t != "other" else 0.40
+    path = db.ROOT / doc["path"]
+    if mock_model._client_or_none() is not None and path.exists():
+        t, conf, notes = mock_model.live_classify_doc(path)
+        reader = "live_vision"
+    else:
+        t = fixtures.classify(doc["filename"])
+        conf = 0.97 if t != "other" else 0.40
+        notes = "irrelevant or duplicate attachment" if t == "other" else f"layout matches {t}"
+        reader = "mock_fixture"
     ctx.conn.execute("UPDATE documents SET doc_type=?, type_confidence=?, status='classified' WHERE doc_id=?",
                      (t, conf, document_id))
-    return {"doc_type": t, "confidence": conf,
-            "notes": "irrelevant or duplicate attachment" if t == "other" else f"layout matches {t}"}
+    return {"doc_type": t, "confidence": conf, "notes": notes, "reader": reader}
 
 
 def extract_fields(ctx, document_id, doc_type):
@@ -26,16 +32,22 @@ def extract_fields(ctx, document_id, doc_type):
     schema = ctx.schemas.get(doc_type)
     if schema is None:
         raise GuardrailError(f"no extraction schema for {doc_type}")
-    overrides = json.loads(doc["fixture"] or "{}")
-    out = {}
-    for i, name in enumerate(schema):
-        v = overrides.get(name, fixtures.BASE[doc_type][name])
-        val, conf = v if isinstance(v, list) else (v, round(0.99 - 0.01 * (i % 3), 2))
-        out[name] = {"value": val, "confidence": conf, "source": {"document_id": document_id, "page": 1 + i // 3}}
+    path = db.ROOT / doc["path"]
+    if mock_model._client_or_none() is not None and path.exists():
+        out = mock_model.live_extract_doc(path, doc_type, schema, document_id)
+        reader = "live_vision"
+    else:
+        overrides = json.loads(doc["fixture"] or "{}")
+        out = {}
+        for i, name in enumerate(schema):
+            v = overrides.get(name, fixtures.BASE[doc_type][name])
+            val, conf = v if isinstance(v, list) else (v, round(0.99 - 0.01 * (i % 3), 2))
+            out[name] = {"value": val, "confidence": conf, "source": {"document_id": document_id, "page": 1 + i // 3}}
+        reader = "mock_fixture"
     if set(out) != set(schema):
         raise GuardrailError(f"extraction does not match {doc_type} schema")
     ctx.conn.execute("UPDATE documents SET status='extracted' WHERE doc_id=?", (document_id,))
-    return {"doc_type": doc_type, "fields": out}
+    return {"doc_type": doc_type, "fields": out, "reader": reader}
 
 
 def request_missing_docs(ctx, missing_items, explanation, marker=0):

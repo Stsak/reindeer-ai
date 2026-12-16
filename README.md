@@ -28,7 +28,7 @@ Open http://localhost:8000/
 ## Design notes (as built)
 
 - **Policy** (`policy.check_policy`) and **mock LOS writes** run in the harness — they are not model tools.
-- Model tools (`classify_document`, `extract_fields`, `request_missing_docs`, `escalate_to_human`) are locked one tool per skill.
+- Model tools (`classify_document`, `extract_fields`, `request_missing_docs`, `escalate_to_human`) are locked one tool per skill. In **Live** mode, `classify_document` and `extract_fields` send the raw PDF or JPEG bytes directly to Claude (`type: "document"` / `"image"`) with no embedded metadata.
 - **Tracing:** OpenTelemetry spans exported to SQLite (no OTLP in this demo), capturing per-step `system_prompt`, `user_prompt`, and `raw_response` with a collapsible trace waterfall.
 - **Settings:** Built-in directory for `skills/`, `prompts/`, and `tools/` (showing read-only Python handler functions alongside JSON schemas), an in-memory `Live` / `Mock` model toggle, and runtime prompt editing with `Reset overrides` (no files on disk are modified).
-- Without an API key (or when toggled to Mock), the deterministic mock model drives the full flow.
+- Without an API key (or when toggled to Mock), the deterministic mock model and filename/fixture fallbacks drive the full flow.

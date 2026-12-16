@@ -185,8 +185,8 @@ Model-callable tools (skill allowlist). Policy and LOS are **not** on this list.
 
 | Tool | Type | Input (sketch) | Output (sketch) | Side effects |
 |---|---|---|---|---|
-| `classify_document` | LLM-backed tool | `document_id` | `doc_type`, `confidence`, `notes` | Updates document row |
-| `extract_fields` | LLM-backed tool + schema check | `document_id`, `doc_type` | Fields with `value`, `confidence`, `source` | Updates document + fields |
+| `classify_document` | Multimodal LLM tool | `document_id` | `doc_type`, `confidence`, `notes`, `reader` | Reads PDF/JPEG natively in Live mode (filename in Mock) & updates document row |
+| `extract_fields` | Multimodal LLM tool + schema check | `document_id`, `doc_type` | Fields with `value`, `confidence`, `source`, `reader` | Reads PDF/JPEG natively in Live mode (fixtures in Mock) & updates document + fields |
 | `request_missing_docs` | Template + LLM fill | `missing_items[]`, `explanation` | `message_id`, compliance, sent flag | Inserts chase message (idempotent) |
 | `escalate_to_human` | Deterministic | `reason_codes[]`, `summary`, `citations[]` | `review_task_id` | Creates a review task |
 
@@ -278,7 +278,7 @@ The demo uses **SQLite plus a local folder**. The point of the demo is the agent
 
 ### 9.1 Document drop zone (ingest trigger)
 
-- Collapsed `+ New application` ingest strip lets analysts drag and drop or pick **PDF, JPEG, or `.zip`** application packets (such as those in `sample_docs/`) or launch preset scenarios.
+- Collapsed `+ New application` ingest strip lets analysts drag and drop or pick **PDF, JPEG, or `.zip`** application packets (such as the metadata-free documents in `sample_docs/`, read directly by Claude via multimodal `document`/`image` inputs in Live mode) or launch preset scenarios.
 - On drop, the ingest step assigns an **application ID** (for example, `LF-2026-00417`), or attaches the files to an existing ID if one is selected. It also assigns a `run_id`.
 - Loan files appear in the sticky `Queue` rail with scenario, state, and status filter pills (`All`, `Review`, `Chase`, `Ready`); top-bar simulated clock and `Reset` controls (`Day N`, `+1d`, `Next`, `Reset`) manage time and resets globally. Queue events are processed synchronously by the harness (`queued` → `running` → `done`).
 - Preset buttons load fake packages that hit each path: clean, missing documents, low-confidence / conflicting revenue, borderline DSCR (P-03 vs P-07), and mixed missing-doc + policy failure.

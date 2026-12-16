@@ -2,7 +2,6 @@ import base64
 import inspect
 import io
 import json
-import re
 import sys
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -166,17 +165,6 @@ def dashboard(_):
     }
 
 
-def _doc_overrides(raw):
-    m = re.search(rb"^%REINDEER_FIELDS:(.+)$", raw[:4096], re.M)
-    if not m:
-        return {}
-    try:
-        v = json.loads(m.group(1))
-        return v if isinstance(v, dict) else {}
-    except Exception:
-        return {}
-
-
 def upload(b):
     files = []
     for f in b["files"]:
@@ -193,10 +181,9 @@ def upload(b):
                     base = Path(info.filename).name
                     if base.startswith(".") or Path(base).suffix.lower() not in {".pdf", ".jpg", ".jpeg"}:
                         continue
-                    data = zf.read(info)
-                    files.append((base, data, _doc_overrides(data)))
+                    files.append((base, zf.read(info), {}))
         else:
-            files.append((name, raw, _doc_overrides(raw)))
+            files.append((name, raw, {}))
     if not files:
         raise ValueError("No supported PDF or JPEG files found in upload")
     return {"app_id": harness.ingest(conn, files, b.get("app_id") or None)}

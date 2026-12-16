@@ -311,11 +311,13 @@ def ingest(conn, files, app_id=None, scenario=None):
 
 
 def load_scenario(conn, scenario):
-    return ingest(conn, [(n, b"%PDF-1.4 fake demo document", o) for n, o in fixtures.package(scenario)], scenario=scenario)
+    return ingest(conn, fixtures.package_bytes(scenario), scenario=scenario)
 
 
 def customer_sends(conn, app_id, doc_types):
-    return ingest(conn, [(fixtures.FILENAMES[t], b"%PDF-1.4 fake demo document", {}) for t in doc_types], app_id)
+    biz = next((json.loads(r["fields"]).get("business_name", {}).get("value")
+                for r in db.rows(conn, "SELECT fields FROM loan_files WHERE app_id=?", (app_id,))), None) or fixtures.BASE["application"]["business_name"]
+    return ingest(conn, [(fixtures.FILENAMES[t], fixtures.make_doc_bytes(t, biz), {}) for t in doc_types], app_id)
 
 
 def analyst(conn, app_id, action):
